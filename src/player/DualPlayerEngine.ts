@@ -2,12 +2,13 @@ import type { ClipEntry, TripDetail } from '../types/ipc';
 import { getTripTotalDuration, resolveClipAtTime } from './tripClock';
 
 export type PlaybackSpeed = 0.5 | 1 | 2 | 4 | 8;
+export type StreamQuality = '1080p' | 'source';
 
 export const PLAYBACK_SPEEDS: PlaybackSpeed[] = [0.5, 1, 2, 4, 8];
 
-export const PRELOAD_LOOKAHEAD_SEC = 4.0;
+export const PRELOAD_LOOKAHEAD_SEC = 8.0;
 export const SWAP_THRESHOLD_SEC = 0.08;
-export const REAR_DRIFT_THRESHOLD_SEC = 0.15;
+export const REAR_DRIFT_THRESHOLD_SEC = 0.45;
 export const REAR_PAUSE_SPEED_THRESHOLD = 4;
 
 export interface VideoSeekableRange {
@@ -63,6 +64,7 @@ export interface PlayerState {
   frontBuffering: boolean;
   rearBuffering: boolean;
   hasRearClip: boolean;
+  streamQuality: StreamQuality;
 }
 
 type StateListener = (state: PlayerState) => void;
@@ -72,11 +74,16 @@ export function buildStreamUrl(
   mediaToken: string,
   relPath: string,
   startSec = 0,
+  maxHeight?: number,
 ): string {
   const base = mediaBaseUrl.replace(/\/+$/, '');
   const cleanPath = relPath.replace(/^\/+/, '');
   const clampedStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
-  return `${base}/${mediaToken}/stream/${cleanPath}?start=${clampedStart.toFixed(2)}`;
+  const heightParam =
+    maxHeight !== undefined && Number.isFinite(maxHeight) && maxHeight > 0
+      ? `&height=${Math.round(maxHeight)}`
+      : '';
+  return `${base}/${mediaToken}/stream/${cleanPath}?start=${clampedStart.toFixed(2)}${heightParam}`;
 }
 
 export function buildMediaUrl(
@@ -109,6 +116,7 @@ export class DualPlayerEngine {
   private playing = false;
   private speed: PlaybackSpeed = 1;
   private swapped = false;
+  private streamQuality: StreamQuality = '1080p';
   private rearEnabled = true;
   private rearPausedForSpeed = false;
   private mediaDisconnected = false;
@@ -267,8 +275,19 @@ export class DualPlayerEngine {
     }
   }
 
-  private loadStream(video: VideoLike, relPath: string, startSec: number): void {
-    const url = buildStreamUrl(this.mediaBaseUrl, this.mediaToken, relPath, startSec);
+  private getChannelMaxHeight(channel: 'front' | 'rear'): number | undefined {
+    const isHero = channel === 'front' ? !this.swapped : this.swapped;
+    if (!isHero) return 360;
+    return this.streamQuality === '1080p' ? 1080 : undefined;
+  }
+
+  private loadStream(
+    video: VideoLike,
+    relPath: string,
+    startSec: number,
+    maxHeight?: number,
+  ): void {
+    const url = buildStreamUrl(this.mediaBaseUrl, this.mediaToken, relPath, startSec, maxHeight);
     video.src = url;
     video.currentTime = 0;
     video.load();
@@ -330,6 +349,7 @@ export class DualPlayerEngine {
       frontBuffering: this.frontBuffering,
       rearBuffering: this.rearBuffering,
       hasRearClip: Boolean(clip?.rearRelPath),
+      streamQuality: this.streamQuality,
     };
   }
 
@@ -377,10 +397,20 @@ export class DualPlayerEngine {
       this.frontStreamStartSec = resolved.localTimeSec;
       this.rearStreamStartSec = resolved.localTimeSec;
 
-      this.loadStream(this.getActiveFront(), resolved.clip.frontRelPath, resolved.localTimeSec);
+      this.loadStream(
+        this.getActiveFront(),
+        resolved.clip.frontRelPath,
+        resolved.localTimeSec,
+        this.getChannelMaxHeight('front'),
+      );
       this.frontBuffering = true;
       if (this.canRearPlay(resolved.clip)) {
-        this.loadStream(this.getActiveRear(), resolved.clip.rearRelPath, resolved.localTimeSec);
+        this.loadStream(
+          this.getActiveRear(),
+          resolved.clip.rearRelPath,
+          resolved.localTimeSec,
+          this.getChannelMaxHeight('rear'),
+        );
         this.rearBuffering = true;
       } else {
         this.rearBuffering = false;
@@ -404,7 +434,7 @@ export class DualPlayerEngine {
       if (!rear.src) {
         const local = this.effectiveFrontLocalTime();
         this.rearStreamStartSec = local;
-        this.loadStream(rear, clip.rearRelPath, local);
+        this.loadStream(rear, clip.rearRelPath, local, this.getChannelMaxHeight('rear'));
       }
       this.safePlay(rear);
     }
@@ -435,12 +465,22 @@ export class DualPlayerEngine {
     this.clearStandbySlots();
 
     const front = this.getActiveFront();
-    this.loadStream(front, resolved.clip.frontRelPath, resolved.localTimeSec);
+    this.loadStream(
+      front,
+      resolved.clip.frontRelPath,
+      resolved.localTimeSec,
+      this.getChannelMaxHeight('front'),
+    );
     this.frontBuffering = true;
 
     const rear = this.getActiveRear();
     if (this.canRearPlay(resolved.clip)) {
-      this.loadStream(rear, resolved.clip.rearRelPath, resolved.localTimeSec);
+      this.loadStream(
+        rear,
+        resolved.clip.rearRelPath,
+        resolved.localTimeSec,
+        this.getChannelMaxHeight('rear'),
+      );
       this.rearBuffering = true;
     } else {
       this.rearBuffering = false;
@@ -474,7 +514,7 @@ export class DualPlayerEngine {
         const local = this.effectiveFrontLocalTime();
         this.rearStreamStartSec = local;
         const rear = this.getActiveRear();
-        this.loadStream(rear, clip.rearRelPath, local);
+        this.loadStream(rear, clip.rearRelPath, local, this.getChannelMaxHeight('rear'));
         this.applyRateAndMute();
         if (this.playing) {
           this.safePlay(rear);
@@ -485,8 +525,65 @@ export class DualPlayerEngine {
     this.emit();
   }
 
+  public setStreamQuality(quality: StreamQuality): void {
+    if (this.streamQuality === quality) return;
+    this.streamQuality = quality;
+    const clip = this.getClip(this.activeClipIndex);
+    if (clip && this.mediaBaseUrl && this.mediaToken) {
+      const heroChannel: 'front' | 'rear' = this.swapped ? 'rear' : 'front';
+      const heroVideo = heroChannel === 'front' ? this.getActiveFront() : this.getActiveRear();
+      const heroRelPath = heroChannel === 'front' ? clip.frontRelPath : clip.rearRelPath;
+      if (heroRelPath && (heroChannel === 'front' || this.canRearPlay(clip))) {
+        const local = this.effectiveFrontLocalTime();
+        if (heroChannel === 'front') {
+          this.frontStreamStartSec = local;
+          this.frontBuffering = true;
+        } else {
+          this.rearStreamStartSec = local;
+          this.rearBuffering = true;
+        }
+        this.loadStream(heroVideo, heroRelPath, local, this.getChannelMaxHeight(heroChannel));
+        this.applyRateAndMute();
+        if (this.playing) {
+          this.safePlay(heroVideo);
+        }
+      }
+      if (this.preloadedClipIndex !== null) {
+        this.clearStandbySlots();
+      }
+    }
+    this.emit();
+  }
+
   public setSwapped(swapped: boolean): void {
+    if (this.swapped === swapped) return;
     this.swapped = swapped;
+    const clip = this.getClip(this.activeClipIndex);
+    if (clip && this.mediaBaseUrl && this.mediaToken) {
+      const local = this.effectiveFrontLocalTime();
+      const front = this.getActiveFront();
+      this.frontStreamStartSec = local;
+      this.loadStream(front, clip.frontRelPath, local, this.getChannelMaxHeight('front'));
+      this.frontBuffering = true;
+
+      const rear = this.getActiveRear();
+      if (this.canRearPlay(clip)) {
+        this.rearStreamStartSec = local;
+        this.loadStream(rear, clip.rearRelPath, local, this.getChannelMaxHeight('rear'));
+        this.rearBuffering = true;
+      }
+
+      this.applyRateAndMute();
+      if (this.playing) {
+        this.safePlay(front);
+        if (this.canRearPlay(clip)) {
+          this.safePlay(rear);
+        }
+      }
+      if (this.preloadedClipIndex !== null) {
+        this.clearStandbySlots();
+      }
+    }
     this.emit();
   }
 
@@ -501,7 +598,7 @@ export class DualPlayerEngine {
         const local = this.effectiveFrontLocalTime();
         this.rearStreamStartSec = local;
         const rear = this.getActiveRear();
-        this.loadStream(rear, clip.rearRelPath, local);
+        this.loadStream(rear, clip.rearRelPath, local, this.getChannelMaxHeight('rear'));
         this.applyRateAndMute();
         if (this.playing) {
           this.safePlay(rear);
@@ -520,11 +617,11 @@ export class DualPlayerEngine {
 
     const nextClip = this.detail.clips[nextIndex];
     const standbyFront = this.getStandbyFront();
-    this.loadStream(standbyFront, nextClip.frontRelPath, 0);
+    this.loadStream(standbyFront, nextClip.frontRelPath, 0, this.getChannelMaxHeight('front'));
 
     if (this.canRearPlay(nextClip)) {
       const standbyRear = this.getStandbyRear();
-      this.loadStream(standbyRear, nextClip.rearRelPath, 0);
+      this.loadStream(standbyRear, nextClip.rearRelPath, 0, this.getChannelMaxHeight('rear'));
     }
 
     this.applyRateAndMute();
@@ -561,7 +658,7 @@ export class DualPlayerEngine {
 
     // Otherwise reload live fMP4 pipe at the exact front local timestamp
     this.rearStreamStartSec = frontLocalSec;
-    this.loadStream(rear, clip.rearRelPath, frontLocalSec);
+    this.loadStream(rear, clip.rearRelPath, frontLocalSec, this.getChannelMaxHeight('rear'));
     this.applyRateAndMute();
     this.safePlay(rear);
   }
@@ -592,26 +689,30 @@ export class DualPlayerEngine {
       this.currentTimeSec = nextClip.tripOffsetSec;
 
       const newFront = this.getActiveFront();
+      const frontMaxHeight = this.getChannelMaxHeight('front');
       const expectedFrontUrl = buildStreamUrl(
         this.mediaBaseUrl,
         this.mediaToken,
         nextClip.frontRelPath,
         0,
+        frontMaxHeight,
       );
       if (newFront.src !== expectedFrontUrl) {
-        this.loadStream(newFront, nextClip.frontRelPath, 0);
+        this.loadStream(newFront, nextClip.frontRelPath, 0, frontMaxHeight);
       }
 
       const newRear = this.getActiveRear();
       if (this.canRearPlay(nextClip)) {
+        const rearMaxHeight = this.getChannelMaxHeight('rear');
         const expectedRearUrl = buildStreamUrl(
           this.mediaBaseUrl,
           this.mediaToken,
           nextClip.rearRelPath,
           0,
+          rearMaxHeight,
         );
         if (newRear.src !== expectedRearUrl) {
-          this.loadStream(newRear, nextClip.rearRelPath, 0);
+          this.loadStream(newRear, nextClip.rearRelPath, 0, rearMaxHeight);
         }
       } else {
         this.clearVideoElement(newRear);

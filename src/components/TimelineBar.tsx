@@ -1,7 +1,9 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ClipEntry, EventPin } from '../types/ipc';
 import { PLAYBACK_SPEEDS, type PlaybackSpeed } from '../player/DualPlayerEngine';
 import { formatDuration, formatWibTime } from '../player/tripClock';
+
+const SCRUB_DEBOUNCE_MS = 140;
 
 export interface TimelineBarProps {
   tripStartLocalIso: string | null;
@@ -32,41 +34,97 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const [dragTimeSec, setDragTimeSec] = useState<number | null>(null);
 
+  const displayTimeSec = dragTimeSec !== null ? dragTimeSec : currentTimeSec;
   const safeDuration = Math.max(0.001, durationSec);
-  const progressPct = Math.max(0, Math.min(100, (currentTimeSec / safeDuration) * 100));
+  const progressPct = Math.max(0, Math.min(100, (displayTimeSec / safeDuration) * 100));
 
-  const seekFromClientX = useCallback(
-    (clientX: number) => {
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const timeFromClientX = useCallback(
+    (clientX: number): number | null => {
       const el = trackRef.current;
-      if (!el || durationSec <= 0) return;
+      if (!el || durationSec <= 0) return null;
       const rect = el.getBoundingClientRect();
       const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-      onSeek(ratio * durationSec);
+      return ratio * durationSec;
     },
-    [durationSec, onSeek],
+    [durationSec],
   );
+
+  const scheduleDebouncedSeek = useCallback(
+    (timeSec: number) => {
+      setDragTimeSec(timeSec);
+      pendingSeekRef.current = timeSec;
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        if (pendingSeekRef.current !== null) {
+          const target = pendingSeekRef.current;
+          pendingSeekRef.current = null;
+          onSeek(target);
+        }
+      }, SCRUB_DEBOUNCE_MS);
+    },
+    [onSeek],
+  );
+
+  const flushSeek = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (pendingSeekRef.current !== null) {
+      const target = pendingSeekRef.current;
+      pendingSeekRef.current = null;
+      onSeek(target);
+    }
+  }, [onSeek]);
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     draggingRef.current = true;
     e.currentTarget.setPointerCapture(e.pointerId);
-    seekFromClientX(e.clientX);
+    const t = timeFromClientX(e.clientX);
+    if (t !== null) {
+      scheduleDebouncedSeek(t);
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
-    seekFromClientX(e.clientX);
+    const t = timeFromClientX(e.clientX);
+    if (t !== null) {
+      scheduleDebouncedSeek(t);
+    }
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingRef.current) return;
     draggingRef.current = false;
-    e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture was already released
+    }
+    flushSeek();
+    setDragTimeSec(null);
   };
 
   const wibLabel = tripStartLocalIso
-    ? formatWibTime(tripStartLocalIso, currentTimeSec)
-    : formatDuration(currentTimeSec);
+    ? formatWibTime(tripStartLocalIso, displayTimeSec)
+    : formatDuration(displayTimeSec);
 
   return (
     <div className="z-30 flex h-16 shrink-0 items-center gap-3 border-t border-zinc-800/90 bg-zinc-950/95 px-3 text-zinc-100 backdrop-blur">
@@ -119,7 +177,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
           aria-label="Trip timeline scrubber"
           aria-valuemin={0}
           aria-valuemax={Math.round(durationSec)}
-          aria-valuenow={Math.round(currentTimeSec)}
+          aria-valuenow={Math.round(displayTimeSec)}
           tabIndex={0}
         >
           {/* Base track */}
@@ -172,7 +230,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
 
         <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
           <span>
-            {formatDuration(currentTimeSec)} / {formatDuration(durationSec)}
+            {formatDuration(displayTimeSec)} / {formatDuration(durationSec)}
           </span>
           <span className="text-zinc-300">{wibLabel}</span>
         </div>

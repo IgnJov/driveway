@@ -121,7 +121,7 @@ const BASE_URL = 'http://127.0.0.1:45678';
 const TOKEN = 'tok-123';
 
 describe('DualPlayerEngine', () => {
-  it('test_dual_player_preloads_next_clip_within_4s_and_swaps_on_ended', () => {
+  it('test_dual_player_preloads_next_clip_within_8s_and_swaps_on_ended', () => {
     const frontA = createMockVideo();
     const frontB = createMockVideo();
     const rearA = createMockVideo();
@@ -131,19 +131,19 @@ describe('DualPlayerEngine', () => {
     engine.loadTrip(makeTripDetail(), BASE_URL, TOKEN);
     engine.play();
 
-    expect(frontA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222400_0060.mp4?start=0.00`);
-    expect(rearA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222400_0060_A.mp4?start=0.00`);
+    expect(frontA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222400_0060.mp4?start=0.00&height=1080`);
+    expect(rearA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222400_0060_A.mp4?start=0.00&height=360`);
     expect(frontB.src).toBe('');
     expect(engine.getState().activeFrontSlot).toBe('A');
 
-    // Advance active front clip to remaining = 3.5s
-    frontA.currentTime = 56.5;
-    rearA.currentTime = 56.5;
+    // Advance active front clip to remaining = 7.5s (within 8.0s lookahead)
+    frontA.currentTime = 52.5;
+    rearA.currentTime = 52.5;
     engine.tick();
 
-    expect(frontB.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222500_0060.mp4?start=0.00`);
+    expect(frontB.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222500_0060.mp4?start=0.00&height=1080`);
     expect(frontB.loadCalls).toBe(1);
-    expect(rearB.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222500_0060_A.mp4?start=0.00`);
+    expect(rearB.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222500_0060_A.mp4?start=0.00&height=360`);
     expect(rearB.loadCalls).toBe(1);
     expect(engine.getState().preloadedClipIndex).toBe(1);
 
@@ -187,7 +187,7 @@ describe('DualPlayerEngine', () => {
     expect(seekState.activeClipId).toBe('c2');
     expect(seekState.currentTimeSec).toBeCloseTo(125.0, 2);
     expect(seekState.frontStreamStartSec).toBeCloseTo(5.5, 2);
-    expect(frontA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222559_0030.mp4?start=5.50`);
+    expect(frontA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/front/20261228222559_0030.mp4?start=5.50&height=1080`);
     expect(frontA.currentTime).toBe(0);
     // Rear stays paused at 4x
     expect(rearA.paused).toBe(true);
@@ -196,11 +196,11 @@ describe('DualPlayerEngine', () => {
     engine.setSpeed(2);
     expect(engine.getState().rearPausedForSpeed).toBe(false);
     expect(frontA.muted).toBe(false);
-    expect(rearA.src).toContain('/stream/200video/rear/20261228222559_0030_A.mp4?start=5.50');
+    expect(rearA.src).toContain('/stream/200video/rear/20261228222559_0030_A.mp4?start=5.50&height=360');
     expect(rearA.paused).toBe(false);
   });
 
-  it('test_dual_player_corrects_rear_drift_over_150ms', () => {
+  it('test_dual_player_corrects_rear_drift_over_450ms', () => {
     const frontA = createMockVideo();
     const frontB = createMockVideo();
     const rearA = createMockVideo();
@@ -210,14 +210,14 @@ describe('DualPlayerEngine', () => {
     engine.loadTrip(makeTripDetail(), BASE_URL, TOKEN);
     engine.play();
 
-    // Case 1: Live non-seekable fMP4 pipe reloads ?start= when drift > 0.15s
+    // Case 1: Live non-seekable fMP4 pipe reloads ?start= when drift > 0.45s
     frontA.currentTime = 10.0;
-    rearA.currentTime = 9.75; // 0.25s behind
+    rearA.currentTime = 9.45; // 0.55s behind
     const loadsBefore = rearA.loadCalls;
     engine.tick();
 
     expect(rearA.loadCalls).toBe(loadsBefore + 1);
-    expect(rearA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222400_0060_A.mp4?start=10.00`);
+    expect(rearA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222400_0060_A.mp4?start=10.00&height=360`);
     expect(engine.getState().rearStreamStartSec).toBeCloseTo(10.0, 2);
 
     // Case 2: When seekable covers the target range, nudge currentTime directly without reload
@@ -229,6 +229,54 @@ describe('DualPlayerEngine', () => {
 
     expect(rearA.loadCalls).toBe(loadsBeforeNudge);
     expect(rearA.currentTime).toBeCloseTo(5.0, 2); // 15.0 - 10.0
+  });
+
+  it('test_dual_player_uses_360p_for_pip_and_450ms_rear_drift', () => {
+    const frontA = createMockVideo();
+    const frontB = createMockVideo();
+    const rearA = createMockVideo();
+    const rearB = createMockVideo();
+
+    const engine = new DualPlayerEngine({ frontA, frontB, rearA, rearB });
+    engine.setStreamQuality('1080p');
+    engine.loadTrip(makeTripDetail(), BASE_URL, TOKEN);
+    engine.play();
+
+    expect(frontA.src).toContain('height=1080');
+    expect(rearA.src).toContain('height=360');
+
+    // Rear drifting 0.30s behind Front should NOT reload
+    frontA.currentTime = 10.0;
+    rearA.currentTime = 9.70;
+    const loadsAtStart = rearA.loadCalls;
+    engine.tick();
+    expect(rearA.loadCalls).toBe(loadsAtStart);
+
+    // Rear drifting 0.55s behind Front SHOULD resync
+    frontA.currentTime = 10.0;
+    rearA.currentTime = 9.45;
+    engine.tick();
+    expect(rearA.loadCalls).toBe(loadsAtStart + 1);
+    expect(rearA.src).toBe(`${BASE_URL}/${TOKEN}/stream/200video/rear/20261228222400_0060_A.mp4?start=10.00&height=360`);
+
+    // Advance Front to remaining = 7.5s -> next clip preloads
+    frontA.currentTime = 52.5;
+    rearA.currentTime = 42.5;
+    engine.tick();
+    expect(engine.getState().preloadedClipIndex).toBe(1);
+    expect(frontB.src).toContain('height=1080');
+    expect(rearB.src).toContain('height=360');
+
+    // Switching to source reloads hero without height param; PiP stays at height=360
+    const rearLoadsBeforeQuality = rearA.loadCalls;
+    engine.setStreamQuality('source');
+    expect(frontA.src).not.toContain('height=');
+    expect(rearA.loadCalls).toBe(rearLoadsBeforeQuality);
+
+    // Swapping F/R flips hero/PiP heights (front becomes 360, rear becomes source without height)
+    engine.setSwapped(true);
+    expect(frontA.src).toContain('height=360');
+    expect(rearA.src).not.toContain('height=');
   });
 
   it('surfaces mediaDisconnected on video error and clears rear when disabled', () => {

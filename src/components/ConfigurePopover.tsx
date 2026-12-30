@@ -148,6 +148,28 @@ export const ConfigurePopover: React.FC<ConfigurePopoverProps> = ({
           onSelect={(carStyle) => onChange({ carStyle })}
         />
 
+        {/* 3D Map Quality */}
+        <SegmentedRow
+          label="3D Map Quality"
+          value={settings.mapQuality}
+          options={[
+            { value: 'full', label: 'Full' },
+            { value: 'lite', label: 'Lite' },
+          ]}
+          onSelect={(mapQuality) => onChange({ mapQuality })}
+        />
+
+        {/* Video Stream */}
+        <SegmentedRow
+          label="Video Stream"
+          value={settings.streamQuality}
+          options={[
+            { value: '1080p', label: '1080p Fast' },
+            { value: 'source', label: 'Source 1600p' },
+          ]}
+          onSelect={(streamQuality) => onChange({ streamQuality })}
+        />
+
         {/* Tilt-Shift toggle */}
         <label className="flex cursor-pointer items-center justify-between border-t border-zinc-800 pt-3">
           <div>
