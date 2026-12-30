@@ -9,7 +9,10 @@ use tokio::sync::Semaphore;
 /// Fixed degree size per grid cell (~750 m at equatorial latitudes).
 pub const CELL_DEG: f64 = 0.00675;
 
-const DEFAULT_OVERPASS_URL: &str = "https://overpass-api.de/api/interpreter";
+const DEFAULT_OVERPASS_URLS: &[&str] = &[
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+];
 
 /// Converts `(lat, lon)` to integer cell indices `(cell_x, cell_y)` where
 /// `cell_x` corresponds to longitude and `cell_y` corresponds to latitude.
@@ -30,16 +33,19 @@ pub fn cell_bounds(cell_x: i32, cell_y: i32) -> (f64, f64, f64, f64) {
 
 pub struct OsmCacheService {
     cache_dir: PathBuf,
-    overpass_url: String,
+    overpass_urls: Vec<String>,
     client: reqwest::Client,
     semaphore: Arc<Semaphore>,
 }
 
 impl OsmCacheService {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self::with_config(
+        Self::with_mirrors(
             cache_dir,
-            DEFAULT_OVERPASS_URL.to_string(),
+            DEFAULT_OVERPASS_URLS
+                .iter()
+                .map(|url| (*url).to_string())
+                .collect(),
             Duration::from_secs(5),
             Duration::from_secs(15),
         )
@@ -48,6 +54,20 @@ impl OsmCacheService {
     pub fn with_config(
         cache_dir: PathBuf,
         overpass_url: String,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Self {
+        Self::with_mirrors(
+            cache_dir,
+            vec![overpass_url],
+            connect_timeout,
+            request_timeout,
+        )
+    }
+
+    pub fn with_mirrors(
+        cache_dir: PathBuf,
+        urls: Vec<String>,
         connect_timeout: Duration,
         request_timeout: Duration,
     ) -> Self {
@@ -60,7 +80,7 @@ impl OsmCacheService {
 
         Self {
             cache_dir,
-            overpass_url,
+            overpass_urls: urls,
             client,
             semaphore: Arc::new(Semaphore::new(1)),
         }
@@ -139,27 +159,29 @@ impl OsmCacheService {
              );out body;>;out skel qt;"
         );
 
-        let resp = self
-            .client
-            .post(&self.overpass_url)
-            .form(&[("data", query)])
-            .send()
-            .await;
+        for url in &self.overpass_urls {
+            let Ok(resp) = self
+                .client
+                .post(url)
+                .form(&[("data", query.as_str())])
+                .send()
+                .await
+            else {
+                continue;
+            };
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(overpass) = resp.json::<OverpassResponse>().await else {
+                continue;
+            };
 
-        let Ok(resp) = resp else {
-            return Self::offline_fallback_cell(cell_x, cell_y);
-        };
-        if !resp.status().is_success() {
-            return Self::offline_fallback_cell(cell_x, cell_y);
+            let cell = parse_overpass_response(cell_x, cell_y, overpass);
+            self.write_cached(&cell);
+            return cell;
         }
 
-        let Ok(overpass) = resp.json::<OverpassResponse>().await else {
-            return Self::offline_fallback_cell(cell_x, cell_y);
-        };
-
-        let cell = parse_overpass_response(cell_x, cell_y, overpass);
-        self.write_cached(&cell);
-        cell
+        Self::offline_fallback_cell(cell_x, cell_y)
     }
 }
 
@@ -362,6 +384,56 @@ mod tests {
         // Offline fallback responses must NEVER be persisted to disk.
         assert!(!cache_dir.join("cell_100_-200.json").exists());
 
+        let _ = std::fs::remove_dir_all(cache_dir);
+    }
+
+    #[tokio::test]
+    async fn test_osm_cache_tries_fallback_mirror_before_offline() {
+        use std::io::{Read, Write};
+
+        let cache_dir = temp_cache_dir();
+
+        // Bind a closed local port for the unreachable first mirror.
+        let closed_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_port = closed_listener.local_addr().unwrap().port();
+        drop(closed_listener);
+        let unreachable_url = format!("http://127.0.0.1:{closed_port}/api/interpreter");
+
+        // Local mock HTTP server returning a valid Overpass JSON payload.
+        let mock_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mock_port = mock_listener.local_addr().unwrap().port();
+        let url_good = format!("http://127.0.0.1:{mock_port}/api/interpreter");
+
+        let server_handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = mock_listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"elements":[{"type":"node","id":1,"lat":0.135,"lon":0.0675},{"type":"node","id":2,"lat":0.135,"lon":0.0680},{"type":"node","id":3,"lat":0.136,"lon":0.0680},{"type":"way","id":10,"nodes":[1,2,3],"tags":{"building":"yes","height":"12"}}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let service = OsmCacheService::with_mirrors(
+            cache_dir.clone(),
+            vec![unreachable_url, url_good],
+            Duration::from_millis(300),
+            Duration::from_millis(1000),
+        );
+
+        let res = service.get_cell(10, 20).await;
+        assert!(!res.offline_fallback);
+        assert_eq!(res.cell_x, 10);
+        assert_eq!(res.cell_y, 20);
+        assert_eq!(res.buildings.len(), 1);
+        assert!(cache_dir.join("cell_10_20.json").exists());
+
+        let _ = server_handle.join();
         let _ = std::fs::remove_dir_all(cache_dir);
     }
 }
