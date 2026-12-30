@@ -208,12 +208,24 @@ describe("osmDioramaBuilder and lighting", () => {
           layer: -1,
           isTunnel: true,
         },
+        {
+          name: "Toll Ramp",
+          class: "motorway_link",
+          points: [
+            [-6.131, 106.69],
+            [-6.131, 106.6911],
+          ],
+          widthM: 12,
+          layer: 0,
+        },
       ],
       waters: [],
       parks: [],
     };
 
-    expect(computeRoadElevationY(cell.roads[0])).toBeCloseTo(0.22, 5);
+    expect(computeRoadElevationY(cell.roads[0])).toBeCloseTo(2.78, 5);
+    expect(computeRoadElevationY({ class: "motorway", layer: 0 })).toBeCloseTo(0.18, 5);
+    expect(computeRoadElevationY(cell.roads[2])).toBeCloseTo(0.14, 5);
     expect(computeRoadElevationY(cell.roads[1])).toBeCloseTo(0.03, 5);
     expect(computeRoadElevationY({ class: "primary" })).toBeCloseTo(0.08, 5);
 
@@ -221,10 +233,11 @@ describe("osmDioramaBuilder and lighting", () => {
     const roadGroups = group.children.filter(
       (child) => typeof child.userData.roadElevationY === "number",
     );
-    expect(roadGroups).toHaveLength(2);
+    expect(roadGroups).toHaveLength(3);
 
     const motorwayGroup = roadGroups.find((g) => g.userData.roadClass === "motorway")!;
     const tunnelGroup = roadGroups.find((g) => g.userData.isTunnel === true)!;
+    const rampGroup = roadGroups.find((g) => g.userData.roadClass === "motorway_link")!;
 
     const getFirstMeshY = (obj: THREE.Object3D): number => {
       let found = NaN;
@@ -242,7 +255,7 @@ describe("osmDioramaBuilder and lighting", () => {
 
     const motorwayY = getFirstMeshY(motorwayGroup);
     const tunnelY = getFirstMeshY(tunnelGroup);
-    expect(motorwayY).toBeGreaterThan(0.08);
+    expect(motorwayY).toBeCloseTo(2.78, 1);
     expect(tunnelY).toBeLessThan(0.08);
 
     let tunnelHasCenterline = false;
@@ -252,6 +265,14 @@ describe("osmDioramaBuilder and lighting", () => {
       }
     });
     expect(tunnelHasCenterline).toBe(false);
+
+    let rampHasCenterline = false;
+    rampGroup.traverse((node) => {
+      if (node.userData.isCenterline === true) {
+        rampHasCenterline = true;
+      }
+    });
+    expect(rampHasCenterline).toBe(false);
   });
 
   it("test_corridor_cells_radius_zero_returns_single_cell", () => {

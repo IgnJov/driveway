@@ -589,6 +589,10 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           world.snapOffset,
           dtSec,
         );
+        if (world.activeRibbonGroup) {
+          world.activeRibbonGroup.position.x = world.snapOffset.x;
+          world.activeRibbonGroup.position.z = world.snapOffset.z;
+        }
         const pose = {
           ...rawPose,
           x: rawPose.x + world.snapOffset.x,

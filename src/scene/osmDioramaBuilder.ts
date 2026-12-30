@@ -490,7 +490,9 @@ function buildStreetlampsForRoad(
 /**
  * Computes Y elevation for a road ribbon based on class, layer, bridge, and tunnel flags.
  * - Tunnel / underpass: 0.03
- * - Motorway / bridge / positive layer: 0.18 + min(3, max(0, layer)) * 0.04
+ * - Bridge / positive layer: 0.18 + min(3, max(1, layer)) * 2.6 (clear overhead deck)
+ * - Surface motorway: 0.18
+ * - Surface motorway_link ramp: 0.14 (tucks slightly under main motorway deck)
  * - Surface road (default): 0.08
  */
 export function computeRoadElevationY(
@@ -500,13 +502,14 @@ export function computeRoadElevationY(
   if (road.isTunnel || layer < 0) {
     return 0.03;
   }
-  if (
-    road.class === "motorway" ||
-    road.class === "motorway_link" ||
-    road.isBridge ||
-    layer > 0
-  ) {
-    return 0.18 + Math.min(3, Math.max(0, layer)) * 0.04;
+  if (road.isBridge || layer > 0) {
+    return 0.18 + Math.min(3, Math.max(1, layer)) * 2.6;
+  }
+  if (road.class === "motorway") {
+    return 0.18;
+  }
+  if (road.class === "motorway_link") {
+    return 0.14;
   }
   return 0.08;
 }
@@ -863,20 +866,31 @@ export function buildCellGroup(
   const routeLocal = fallbackRoutePts.map(([lat, lon]) =>
     projector.latLonToMeters(lat, lon),
   );
-  const projectedRoads = cell.roads.map((road) => ({
-    pts: road.points.map(([lat, lon]) => projector.latLonToMeters(lat, lon)),
-    width: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
-    y: computeRoadElevationY(road),
-    road,
-  }));
+  const projectedRoads = cell.roads.map((road) => {
+    const isLink = road.class === "motorway_link" || road.class === "trunk_link";
+    const baseWidth = Math.max(4.5, Math.min(18, road.widthM || 7.5));
+    return {
+      pts: road.points.map(([lat, lon]) => projector.latLonToMeters(lat, lon)),
+      width: isLink ? Math.min(baseWidth, 6.5) : baseWidth,
+      y: computeRoadElevationY(road),
+      road,
+    };
+  });
 
   for (let rIdx = 0; rIdx < projectedRoads.length; rIdx += 1) {
     const { pts, width, y, road } = projectedRoads[rIdx];
+    const isLink = road.class === "motorway_link" || road.class === "trunk_link";
     if (y <= 0.04) {
       const ribbon = buildRoadRibbon(pts, width, y, 0x252a36, undefined, mood, undefined, true);
       ribbon.userData.roadElevationY = y;
       ribbon.userData.roadClass = road.class;
       ribbon.userData.isTunnel = true;
+      group.add(ribbon);
+    } else if (y >= 1.5) {
+      const ribbon = buildRoadRibbon(pts, width, y, 0x363d4d, 0x9aa4b6, mood, 0xdce4f0, false);
+      ribbon.userData.roadElevationY = y;
+      ribbon.userData.roadClass = road.class;
+      ribbon.userData.isBridge = Boolean(road.isBridge);
       group.add(ribbon);
     } else if (y >= 0.18) {
       const ribbon = buildRoadRibbon(pts, width, y, 0x323846, 0x8c96a8, mood, 0xdce4f0, false);
@@ -895,6 +909,11 @@ export function buildCellGroup(
         );
         for (const lamp of lamps) group.add(lamp);
       }
+    } else if (isLink) {
+      const ribbon = buildRoadRibbon(pts, width, y, 0x2d3340, 0x5c6678, mood, undefined, true);
+      ribbon.userData.roadElevationY = y;
+      ribbon.userData.roadClass = road.class;
+      group.add(ribbon);
     } else {
       const ribbon = buildRoadRibbon(pts, width, y, 0x3b404e, 0xf5ebd6, mood);
       ribbon.userData.roadElevationY = y;

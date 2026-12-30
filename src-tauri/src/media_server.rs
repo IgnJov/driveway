@@ -512,6 +512,17 @@ async fn serve_media(
         .into_response()
 }
 
+fn build_seek_args(start_sec: f64) -> (Option<String>, Option<String>) {
+    if !start_sec.is_finite() || start_sec <= 0.0 {
+        return (None, None);
+    }
+    if start_sec > 2.0 {
+        (Some(format!("{:.3}", start_sec - 2.0)), Some("2.000".to_string()))
+    } else {
+        (None, Some(format!("{:.3}", start_sec)))
+    }
+}
+
 async fn serve_stream(
     State(state): State<MediaServerState>,
     AxumPath((token, rel_path)): AxumPath<(String, String)>,
@@ -526,6 +537,7 @@ async fn serve_stream(
         .start
         .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(0.0);
+    let (pre_ss, post_ss) = build_seek_args(start_sec);
 
     let mut cmd = Command::new(resolve_ffmpeg_path());
     cmd.kill_on_drop(true)
@@ -550,13 +562,17 @@ async fn serve_stream(
         cmd.args(hw_args);
     }
 
-    if start_sec > 0.0 {
-        cmd.args(["-ss", &format!("{start_sec:.3}")]);
+    if let Some(ref ss) = pre_ss {
+        cmd.args(["-ss", ss.as_str()]);
     }
 
-    cmd.arg("-i")
-        .arg(&path)
-        .args(["-map", "0:v:0", "-map", "0:a:0?"]);
+    cmd.arg("-i").arg(&path);
+
+    if let Some(ref ss) = post_ss {
+        cmd.args(["-ss", ss.as_str()]);
+    }
+
+    cmd.args(["-map", "0:v:0", "-map", "0:a:0?"]);
 
     if let Some(h) = parse_stream_height(query.height) {
         cmd.args(["-vf", &format!("scale=-2:'min(ih,{h})'")]);
@@ -571,10 +587,13 @@ async fn serve_stream(
         "frag_keyframe+empty_moov+default_base_moof",
         "-frag_duration",
         "250000",
-        "-f",
-        "mp4",
-        "pipe:1",
     ]);
+
+    if start_sec > 0.0 {
+        cmd.args(["-avoid_negative_ts", "make_zero"]);
+    }
+
+    cmd.args(["-f", "mp4", "pipe:1"]);
 
     #[cfg(windows)]
     {
@@ -835,5 +854,17 @@ mod tests {
             assert!(found_moov, "missing moov box for {query}");
             assert!(found_moof, "missing moof box for {query}");
         }
+    }
+
+    #[test]
+    fn test_build_seek_args_two_stage() {
+        assert_eq!(build_seek_args(0.0), (None, None));
+        assert_eq!(build_seek_args(-3.0), (None, None));
+        assert_eq!(build_seek_args(f64::NAN), (None, None));
+        assert_eq!(build_seek_args(1.5), (None, Some("1.500".to_string())));
+        assert_eq!(
+            build_seek_args(28.5),
+            (Some("26.500".to_string()), Some("2.000".to_string()))
+        );
     }
 }

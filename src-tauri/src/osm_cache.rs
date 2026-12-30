@@ -230,7 +230,8 @@ fn parse_building_height(tags: &HashMap<String, String>, way_id: u64) -> f32 {
 
 fn road_width_for_class(class: &str) -> f32 {
     match class {
-        "motorway" | "motorway_link" | "trunk" | "trunk_link" => 12.0,
+        "motorway" | "trunk" => 12.0,
+        "motorway_link" | "trunk_link" => 6.5,
         "primary" | "primary_link" => 10.0,
         "secondary" | "secondary_link" => 8.5,
         "tertiary" | "tertiary_link" => 7.0,

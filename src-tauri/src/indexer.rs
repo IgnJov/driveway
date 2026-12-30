@@ -142,6 +142,14 @@ fn downsample_overview(valid_gps: &[&GpsSample], max_pts: usize) -> Vec<[f64; 3]
     out
 }
 
+fn compute_cam_time_offset_sec(cam_time_prefix: Option<&str>, clip_start_epoch: i64) -> f64 {
+    cam_time_prefix
+        .and_then(parse_prefix_dt)
+        .map(|dt| (dt.and_utc().timestamp() - clip_start_epoch) as f64)
+        .filter(|d| d.abs() <= 5.0)
+        .unwrap_or(0.0)
+}
+
 fn interpolate_gps_at(valid_gps: &[&GpsSample], t_sec: f64) -> Option<(f64, f64)> {
     if valid_gps.is_empty() {
         return None;
@@ -538,12 +546,15 @@ pub fn index_dcim(
             let mut clip_has_gps = false;
 
             if let Some((_, _, ref parsed)) = matched_gpx[ci] {
+                let cam_offset_sec =
+                    compute_cam_time_offset_sec(parsed.cam_time_prefix.as_deref(), rc.start_epoch);
                 for g in &parsed.gps {
+                    let t_sec = (clip_offset + cam_offset_sec + g.t_sec).max(clip_offset);
                     if g.valid && (g.lat.abs() > 1e-6 || g.lon.abs() > 1e-6) {
                         clip_has_gps = true;
                         last_valid_fix = Some((g.lat, g.lon, g.heading_deg));
                         gps_samples.push(GpsSample {
-                            t_sec: clip_offset + g.t_sec,
+                            t_sec,
                             lat: g.lat,
                             lon: g.lon,
                             speed_kmh: g.speed_kmh,
@@ -553,7 +564,7 @@ pub fn index_dcim(
                     } else {
                         let (lat, lon, heading_deg) = last_valid_fix.unwrap_or((0.0, 0.0, 0.0));
                         gps_samples.push(GpsSample {
-                            t_sec: clip_offset + g.t_sec,
+                            t_sec,
                             lat,
                             lon,
                             speed_kmh: 0.0,
@@ -934,5 +945,26 @@ mod tests {
         }
         assert!(catalog.trips.len() >= 1);
         assert!(catalog.total_clips >= 1);
+    }
+
+    #[test]
+    fn test_compute_cam_time_offset_sec() {
+        let base_epoch = parse_prefix_dt("20261228200644")
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        assert_eq!(
+            compute_cam_time_offset_sec(Some("20261228200645"), base_epoch),
+            1.0
+        );
+        assert_eq!(
+            compute_cam_time_offset_sec(Some("20261228200642"), base_epoch),
+            -2.0
+        );
+        assert_eq!(compute_cam_time_offset_sec(None, base_epoch), 0.0);
+        assert_eq!(
+            compute_cam_time_offset_sec(Some("20261228200700"), base_epoch),
+            0.0
+        );
     }
 }
