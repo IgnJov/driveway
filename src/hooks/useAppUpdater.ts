@@ -22,7 +22,7 @@ export interface AppUpdaterState {
   installUpdate: () => Promise<void>;
 }
 
-const FALLBACK_VERSION = '0.1.6';
+const FALLBACK_VERSION = '0.1.7';
 const STARTUP_CHECK_DELAY_MS = 4000;
 
 export function computeDownloadPercent(
