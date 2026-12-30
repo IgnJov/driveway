@@ -93,8 +93,75 @@ const CANDIDATE_ENCODERS: &[VideoEncoder] = &[
     },
 ];
 
+fn find_ffmpeg_in_dir(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.to_ascii_lowercase().starts_with("gyan.ffmpeg") {
+            let p = entry.path();
+            if let Ok(sub) = std::fs::read_dir(&p) {
+                for s in sub.flatten() {
+                    let candidate = s.path().join("bin").join("ffmpeg.exe");
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolves `ffmpeg` binary even when launched from Explorer with a stale PATH after winget install.
+pub fn resolve_ffmpeg_path() -> PathBuf {
+    static FFMPEG_PATH: OnceLock<PathBuf> = OnceLock::new();
+    FFMPEG_PATH
+        .get_or_init(|| {
+            if let Ok(path_var) = std::env::var("PATH") {
+                for dir in std::env::split_paths(&path_var) {
+                    let exe = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
+                    if exe.is_file() {
+                        return exe;
+                    }
+                }
+            }
+            #[cfg(windows)]
+            {
+                if let Some(local_data) = dirs::data_local_dir() {
+                    let winget_link = local_data
+                        .join("Microsoft")
+                        .join("WinGet")
+                        .join("Links")
+                        .join("ffmpeg.exe");
+                    if winget_link.is_file() {
+                        return winget_link;
+                    }
+                    let winget_pkgs = local_data
+                        .join("Microsoft")
+                        .join("WinGet")
+                        .join("Packages");
+                    if let Some(found) = find_ffmpeg_in_dir(&winget_pkgs) {
+                        return found;
+                    }
+                }
+                for fixed in [
+                    r"C:\ffmpeg\bin\ffmpeg.exe",
+                    r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+                ] {
+                    let p = PathBuf::from(fixed);
+                    if p.is_file() {
+                        return p;
+                    }
+                }
+            }
+            PathBuf::from("ffmpeg")
+        })
+        .clone()
+}
+
 fn probe_encoder_sync(enc: &VideoEncoder) -> bool {
-    let mut cmd = std::process::Command::new("ffmpeg");
+    let mut cmd = std::process::Command::new(resolve_ffmpeg_path());
     cmd.args([
         "-hide_banner",
         "-loglevel",
@@ -365,7 +432,7 @@ async fn serve_stream(
         .filter(|v| v.is_finite() && *v >= 0.0)
         .unwrap_or(0.0);
 
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(resolve_ffmpeg_path());
     cmd.kill_on_drop(true)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

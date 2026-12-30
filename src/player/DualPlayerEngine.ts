@@ -140,7 +140,11 @@ export class DualPlayerEngine {
       if (!video.src) return;
 
       this.mediaDisconnected = true;
-      this.errorMessage = 'SD card disconnected or video stream failed.';
+      const mediaErr = (video as unknown as { error?: { code?: number; message?: string } | null }).error;
+      const detailMsg = mediaErr?.message || (mediaErr?.code ? `code ${mediaErr.code}` : '');
+      this.errorMessage = detailMsg
+        ? `Video stream failed (${detailMsg}). Check SD card and FFmpeg.`
+        : 'SD card disconnected or video stream failed.';
       this.playing = false;
       this.pauseAll();
       this.emit();
