@@ -1,1 +1,367 @@
-// Wave 1 stub: implemented by rust-services worker.
+use crate::models::{OsmBuilding, OsmCellData, OsmRoad};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+/// Fixed degree size per grid cell (~750 m at equatorial latitudes).
+pub const CELL_DEG: f64 = 0.00675;
+
+const DEFAULT_OVERPASS_URL: &str = "https://overpass-api.de/api/interpreter";
+
+/// Converts `(lat, lon)` to integer cell indices `(cell_x, cell_y)` where
+/// `cell_x` corresponds to longitude and `cell_y` corresponds to latitude.
+pub fn lat_lon_to_cell(lat: f64, lon: f64) -> (i32, i32) {
+    let cell_x = (lon / CELL_DEG).floor() as i32;
+    let cell_y = (lat / CELL_DEG).floor() as i32;
+    (cell_x, cell_y)
+}
+
+/// Returns `(south, west, north, east)` bounds in decimal degrees for a cell.
+pub fn cell_bounds(cell_x: i32, cell_y: i32) -> (f64, f64, f64, f64) {
+    let south = cell_y as f64 * CELL_DEG;
+    let west = cell_x as f64 * CELL_DEG;
+    let north = (cell_y + 1) as f64 * CELL_DEG;
+    let east = (cell_x + 1) as f64 * CELL_DEG;
+    (south, west, north, east)
+}
+
+pub struct OsmCacheService {
+    cache_dir: PathBuf,
+    overpass_url: String,
+    client: reqwest::Client,
+    semaphore: Arc<Semaphore>,
+}
+
+impl OsmCacheService {
+    pub fn new(cache_dir: PathBuf) -> Self {
+        Self::with_config(
+            cache_dir,
+            DEFAULT_OVERPASS_URL.to_string(),
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+        )
+    }
+
+    pub fn with_config(
+        cache_dir: PathBuf,
+        overpass_url: String,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Self {
+        let client = reqwest::Client::builder()
+            .connect_timeout(connect_timeout)
+            .timeout(request_timeout)
+            .user_agent("ddpai-drive-world/0.1")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+
+        Self {
+            cache_dir,
+            overpass_url,
+            client,
+            semaphore: Arc::new(Semaphore::new(1)),
+        }
+    }
+
+    fn cell_path(&self, cell_x: i32, cell_y: i32) -> PathBuf {
+        self.cache_dir.join(format!("cell_{cell_x}_{cell_y}.json"))
+    }
+
+    fn read_cached(&self, cell_x: i32, cell_y: i32) -> Option<OsmCellData> {
+        let path = self.cell_path(cell_x, cell_y);
+        let raw = std::fs::read_to_string(path).ok()?;
+        let parsed: OsmCellData = serde_json::from_str(&raw).ok()?;
+        if parsed.offline_fallback {
+            return None;
+        }
+        Some(parsed)
+    }
+
+    fn write_cached(&self, data: &OsmCellData) {
+        if data.offline_fallback {
+            return;
+        }
+        if std::fs::create_dir_all(&self.cache_dir).is_err() {
+            return;
+        }
+        let Ok(json) = serde_json::to_string(data) else {
+            return;
+        };
+        let target = self.cell_path(data.cell_x, data.cell_y);
+        let tmp = self
+            .cache_dir
+            .join(format!("cell_{}_{}.json.tmp", data.cell_x, data.cell_y));
+        if std::fs::write(&tmp, json.as_bytes()).is_ok() {
+            if std::fs::rename(&tmp, &target).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        }
+    }
+
+    fn offline_fallback_cell(cell_x: i32, cell_y: i32) -> OsmCellData {
+        OsmCellData {
+            cell_x,
+            cell_y,
+            offline_fallback: true,
+            buildings: Vec::new(),
+            roads: Vec::new(),
+            waters: Vec::new(),
+            parks: Vec::new(),
+        }
+    }
+
+    pub async fn get_cell(&self, cell_x: i32, cell_y: i32) -> OsmCellData {
+        if let Some(cached) = self.read_cached(cell_x, cell_y) {
+            return cached;
+        }
+
+        // Single-flight limit so Overpass is hit by at most one request at a time.
+        let Ok(_permit) = self.semaphore.acquire().await else {
+            return Self::offline_fallback_cell(cell_x, cell_y);
+        };
+
+        // Re-check disk cache in case a queued request just populated this cell.
+        if let Some(cached) = self.read_cached(cell_x, cell_y) {
+            return cached;
+        }
+
+        let (south, west, north, east) = cell_bounds(cell_x, cell_y);
+        let query = format!(
+            "[out:json][timeout:12];(\
+             way[\"building\"]({south:.6},{west:.6},{north:.6},{east:.6});\
+             way[\"highway\"][\"highway\"!~\"footway|path|steps\"]({south:.6},{west:.6},{north:.6},{east:.6});\
+             way[\"waterway\"]({south:.6},{west:.6},{north:.6},{east:.6});\
+             way[\"natural\"=\"water\"]({south:.6},{west:.6},{north:.6},{east:.6});\
+             way[\"leisure\"=\"park\"]({south:.6},{west:.6},{north:.6},{east:.6});\
+             );out body;>;out skel qt;"
+        );
+
+        let resp = self
+            .client
+            .post(&self.overpass_url)
+            .form(&[("data", query)])
+            .send()
+            .await;
+
+        let Ok(resp) = resp else {
+            return Self::offline_fallback_cell(cell_x, cell_y);
+        };
+        if !resp.status().is_success() {
+            return Self::offline_fallback_cell(cell_x, cell_y);
+        }
+
+        let Ok(overpass) = resp.json::<OverpassResponse>().await else {
+            return Self::offline_fallback_cell(cell_x, cell_y);
+        };
+
+        let cell = parse_overpass_response(cell_x, cell_y, overpass);
+        self.write_cached(&cell);
+        cell
+    }
+}
+
+#[derive(Deserialize)]
+struct OverpassResponse {
+    #[serde(default)]
+    elements: Vec<OverpassElement>,
+}
+
+#[derive(Deserialize)]
+struct OverpassElement {
+    #[serde(rename = "type")]
+    kind: String,
+    id: u64,
+    lat: Option<f64>,
+    lon: Option<f64>,
+    #[serde(default)]
+    nodes: Vec<u64>,
+    #[serde(default)]
+    tags: HashMap<String, String>,
+}
+
+fn parse_building_height(tags: &HashMap<String, String>, way_id: u64) -> f32 {
+    if let Some(h_raw) = tags.get("height") {
+        let cleaned = h_raw
+            .trim()
+            .trim_end_matches('m')
+            .trim_end_matches("meters")
+            .trim();
+        if let Ok(h) = cleaned.parse::<f32>() {
+            if h.is_finite() && h > 1.0 {
+                return h.clamp(3.0, 120.0);
+            }
+        }
+    }
+    if let Some(levels_raw) = tags.get("building:levels") {
+        if let Ok(levels) = levels_raw.trim().parse::<f32>() {
+            if levels.is_finite() && levels > 0.0 {
+                return (levels * 3.5).clamp(3.5, 120.0);
+            }
+        }
+    }
+    // Deterministic height between 8 and 18 m from way id hash.
+    8.0 + ((way_id % 11) as f32)
+}
+
+fn road_width_for_class(class: &str) -> f32 {
+    match class {
+        "motorway" | "motorway_link" | "trunk" | "trunk_link" => 12.0,
+        "primary" | "primary_link" => 10.0,
+        "secondary" | "secondary_link" => 8.5,
+        "tertiary" | "tertiary_link" => 7.0,
+        "residential" | "living_street" | "unclassified" => 6.0,
+        "service" => 4.0,
+        _ => 5.5,
+    }
+}
+
+fn parse_overpass_response(cell_x: i32, cell_y: i32, resp: OverpassResponse) -> OsmCellData {
+    let mut nodes: HashMap<u64, [f64; 2]> = HashMap::new();
+    for el in &resp.elements {
+        if el.kind == "node" {
+            if let (Some(lat), Some(lon)) = (el.lat, el.lon) {
+                nodes.insert(el.id, [lat, lon]);
+            }
+        }
+    }
+
+    let mut buildings = Vec::new();
+    let mut roads = Vec::new();
+    let mut waters = Vec::new();
+    let mut parks = Vec::new();
+
+    for el in resp.elements {
+        if el.kind != "way" || el.nodes.len() < 2 {
+            continue;
+        }
+        let coords: Vec<[f64; 2]> = el
+            .nodes
+            .iter()
+            .filter_map(|id| nodes.get(id).copied())
+            .collect();
+        if coords.len() < 2 {
+            continue;
+        }
+
+        if el.tags.contains_key("building") && coords.len() >= 3 {
+            buildings.push(OsmBuilding {
+                footprint: coords,
+                height_m: parse_building_height(&el.tags, el.id),
+                palette_idx: (el.id % 6) as u8,
+            });
+        } else if let Some(class) = el.tags.get("highway") {
+            let width_m = road_width_for_class(class);
+            roads.push(OsmRoad {
+                points: coords,
+                name: el.tags.get("name").cloned(),
+                class: class.clone(),
+                width_m,
+            });
+        } else if el.tags.contains_key("waterway")
+            || el.tags.get("natural").map(String::as_str) == Some("water")
+        {
+            waters.push(coords);
+        } else if el.tags.get("leisure").map(String::as_str) == Some("park") {
+            parks.push(coords);
+        }
+    }
+
+    OsmCellData {
+        cell_x,
+        cell_y,
+        offline_fallback: false,
+        buildings,
+        roads,
+        waters,
+        parks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn temp_cache_dir() -> PathBuf {
+        std::env::temp_dir().join(format!("ddpai_osm_cache_test_{}", Uuid::new_v4()))
+    }
+
+    #[test]
+    fn test_lat_lon_to_cell_and_bounds() {
+        let (cx, cy) = lat_lon_to_cell(-6.131, 106.690);
+        let (south, west, north, east) = cell_bounds(cx, cy);
+        assert!(south <= -6.131 && -6.131 < north);
+        assert!(west <= 106.690 && 106.690 < east);
+        assert!(((north - south) - CELL_DEG).abs() < 1e-9);
+        assert!(((east - west) - CELL_DEG).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn test_osm_cache_disk_hit_skips_network() {
+        let cache_dir = temp_cache_dir();
+        std::fs::create_dir_all(&cache_dir).unwrap();
+
+        let expected = OsmCellData {
+            cell_x: 15805,
+            cell_y: -909,
+            offline_fallback: false,
+            buildings: vec![OsmBuilding {
+                footprint: vec![[-6.13, 106.69], [-6.13, 106.691], [-6.131, 106.691]],
+                height_m: 12.0,
+                palette_idx: 2,
+            }],
+            roads: Vec::new(),
+            waters: Vec::new(),
+            parks: Vec::new(),
+        };
+
+        let file_path = cache_dir.join("cell_15805_-909.json");
+        std::fs::write(&file_path, serde_json::to_string(&expected).unwrap()).unwrap();
+
+        // Point to an unreachable URL to verify network is never touched.
+        let service = OsmCacheService::with_config(
+            cache_dir.clone(),
+            "http://127.0.0.1:1/unreachable".to_string(),
+            Duration::from_millis(200),
+            Duration::from_millis(500),
+        );
+
+        let actual = service.get_cell(15805, -909).await;
+        assert!(!actual.offline_fallback);
+        assert_eq!(actual.buildings.len(), 1);
+        assert_eq!(actual.buildings[0].palette_idx, 2);
+
+        let _ = std::fs::remove_dir_all(cache_dir);
+    }
+
+    #[tokio::test]
+    async fn test_osm_cache_returns_offline_fallback_on_timeout() {
+        let cache_dir = temp_cache_dir();
+
+        // Bind a closed local port so connection fails immediately without hanging.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed_port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let service = OsmCacheService::with_config(
+            cache_dir.clone(),
+            format!("http://127.0.0.1:{closed_port}/api/interpreter"),
+            Duration::from_millis(300),
+            Duration::from_millis(500),
+        );
+
+        let cell = service.get_cell(100, -200).await;
+        assert!(cell.offline_fallback);
+        assert_eq!(cell.cell_x, 100);
+        assert_eq!(cell.cell_y, -200);
+        assert!(cell.buildings.is_empty());
+
+        // Offline fallback responses must NEVER be persisted to disk.
+        assert!(!cache_dir.join("cell_100_-200.json").exists());
+
+        let _ = std::fs::remove_dir_all(cache_dir);
+    }
+}
