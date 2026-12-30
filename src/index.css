@@ -4,6 +4,12 @@
 
 :root {
   color-scheme: dark;
+  --bg-canvas: #07080a;
+  --bg-surface: #0d0f13;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent: #fbbf24;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
 
 html,
@@ -14,16 +20,38 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #09090b;
+  background-color: var(--bg-canvas);
   color: #f4f4f5;
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+.cockpit-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.cockpit-dock {
+  background-color: rgba(9, 11, 15, 0.68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
 ::selection {
   background: rgba(245, 158, 11, 0.28);
   color: #fafafa;
+}
+
+input,
+textarea {
+  caret-color: var(--accent);
 }
 
 :focus-visible {
@@ -33,8 +61,8 @@ body,
 
 /* Subtle dark scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -42,10 +70,41 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.45);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(161, 161, 170, 0.65);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+@keyframes splash-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+.splash-progress-bar {
+  animation: splash-sweep 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .splash-progress-bar {
+    animation: none;
+    transform: translateX(0);
+    width: 100%;
+    opacity: 0.65;
+  }
 }

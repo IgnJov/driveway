@@ -2,6 +2,7 @@ use crate::models::{OsmBuilding, OsmCellData, OsmRoad};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -36,6 +37,7 @@ pub struct OsmCacheService {
     overpass_urls: Vec<String>,
     client: reqwest::Client,
     semaphore: Arc<Semaphore>,
+    next_mirror: AtomicUsize,
 }
 
 impl OsmCacheService {
@@ -82,7 +84,8 @@ impl OsmCacheService {
             cache_dir,
             overpass_urls: urls,
             client,
-            semaphore: Arc::new(Semaphore::new(1)),
+            semaphore: Arc::new(Semaphore::new(2)),
+            next_mirror: AtomicUsize::new(0),
         }
     }
 
@@ -159,7 +162,13 @@ impl OsmCacheService {
              );out body;>;out skel qt;"
         );
 
-        for url in &self.overpass_urls {
+        if self.overpass_urls.is_empty() {
+            return Self::offline_fallback_cell(cell_x, cell_y);
+        }
+
+        let start_idx = self.next_mirror.fetch_add(1, Ordering::Relaxed);
+        for i in 0..self.overpass_urls.len() {
+            let url = &self.overpass_urls[(start_idx + i) % self.overpass_urls.len()];
             let Ok(resp) = self
                 .client
                 .post(url)
@@ -501,5 +510,57 @@ mod tests {
         assert_eq!(tuple(&cell.roads[3]), (5, false, false));
         assert_eq!(tuple(&cell.roads[4]), (0, false, false));
         assert_eq!(tuple(&cell.roads[5]), (1, false, false));
+    }
+
+    #[tokio::test]
+    async fn test_osm_cache_round_robin_mirrors_and_concurrency() {
+        use std::io::{Read, Write};
+        use std::sync::Mutex;
+
+        let cache_dir = temp_cache_dir();
+        let hits = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+
+        let spawn_mock = |label: &'static str, hits_ref: Arc<Mutex<Vec<&'static str>>>| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let url = format!("http://127.0.0.1:{port}/api/interpreter");
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    hits_ref.lock().unwrap().push(label);
+                    let body = r#"{"elements":[]}"#;
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                }
+            });
+            (url, handle)
+        };
+
+        let (url_a, h_a) = spawn_mock("A", Arc::clone(&hits));
+        let (url_b, h_b) = spawn_mock("B", Arc::clone(&hits));
+
+        let service = OsmCacheService::with_mirrors(
+            cache_dir.clone(),
+            vec![url_a, url_b],
+            Duration::from_millis(300),
+            Duration::from_millis(1000),
+        );
+
+        let c1 = service.get_cell(1, 1).await;
+        let c2 = service.get_cell(2, 2).await;
+        assert!(!c1.offline_fallback && !c2.offline_fallback);
+
+        let _ = h_a.join();
+        let _ = h_b.join();
+        let recorded = hits.lock().unwrap().clone();
+        assert_eq!(recorded, vec!["A", "B"]);
+
+        let _ = std::fs::remove_dir_all(cache_dir);
     }
 }

@@ -1,6 +1,7 @@
 use crate::gps_parser::{parse_gpx_bytes, ParsedGpx};
 use crate::models::{
-    ClipEntry, DriveCatalog, EventPin, GpsSample, GsensorSample, TripDetail, TripSummary,
+    CatalogIncident, ClipEntry, DriveCatalog, EventPin, GpsSample, GsensorSample, TripDetail,
+    TripSummary,
 };
 use crate::mp4_duration::read_mp4_duration_sec;
 use chrono::NaiveDateTime;
@@ -14,6 +15,10 @@ const TRIP_GAP_THRESHOLD_SEC: f64 = 300.0;
 const GPX_PREFIX_TOLERANCE_SEC: i64 = 3;
 const PHOTO_DEDUP_TOLERANCE_SEC: f64 = 2.0;
 const OVERVIEW_MAX_POINTS: usize = 200;
+const DEFAULT_BUMP_THRESHOLD_G: f64 = 0.35;
+const CATALOG_BUMP_FLOOR_G: f64 = 0.25;
+const BUMP_COOLDOWN_SEC: f64 = 8.0;
+const BUMP_PHOTO_DEDUP_SEC: f64 = 3.0;
 
 /// Scans Windows drive letters `A:`–`Z:` for `<drive>:\DCIM\200video\front`.
 pub fn detect_ddpai_drives() -> Vec<String> {
@@ -148,6 +153,38 @@ fn compute_cam_time_offset_sec(cam_time_prefix: Option<&str>, clip_start_epoch: 
         .map(|dt| (dt.and_utc().timestamp() - clip_start_epoch) as f64)
         .filter(|d| d.abs() <= 5.0)
         .unwrap_or(0.0)
+}
+
+fn count_clustered_bumps(
+    gsensor: &[GsensorSample],
+    photo_pins: &[EventPin],
+    threshold_g: f64,
+    cooldown_sec: f64,
+    photo_dedup_sec: f64,
+) -> usize {
+    let mut count = 0usize;
+    let mut cluster_start_t: Option<f64> = None;
+
+    for s in gsensor {
+        if !s.norm_delta_g.is_finite() || s.norm_delta_g < threshold_g {
+            continue;
+        }
+        if photo_pins
+            .iter()
+            .any(|p| (p.t_sec - s.t_sec).abs() <= photo_dedup_sec)
+        {
+            continue;
+        }
+        match cluster_start_t {
+            Some(start_t) if s.t_sec - start_t <= cooldown_sec => {}
+            _ => {
+                cluster_start_t = Some(s.t_sec);
+                count += 1;
+            }
+        }
+    }
+
+    count
 }
 
 fn interpolate_gps_at(valid_gps: &[&GpsSample], t_sec: f64) -> Option<(f64, f64)> {
@@ -648,6 +685,8 @@ pub fn index_dcim(
             clip_count: clips.len(),
             has_gps,
             overview_path,
+            photo_pin_count: 0,
+            bump_event_count: 0,
         };
 
         details.insert(
@@ -741,15 +780,158 @@ pub fn index_dcim(
         detail.event_pins = pins;
     }
 
+    let mut incidents: Vec<CatalogIncident> = Vec::new();
+    for trip in &mut trips {
+        if let Some(detail) = details.get_mut(&trip.id) {
+            let photo_pin_count = detail.event_pins.len();
+            let bump_event_count = count_clustered_bumps(
+                &detail.gsensor_samples,
+                &detail.event_pins,
+                DEFAULT_BUMP_THRESHOLD_G,
+                BUMP_COOLDOWN_SEC,
+                BUMP_PHOTO_DEDUP_SEC,
+            );
+            trip.photo_pin_count = photo_pin_count;
+            trip.bump_event_count = bump_event_count;
+            detail.summary.photo_pin_count = photo_pin_count;
+            detail.summary.bump_event_count = bump_event_count;
+
+            incidents.extend(extract_trip_catalog_incidents(
+                trip,
+                detail,
+                CATALOG_BUMP_FLOOR_G,
+                BUMP_COOLDOWN_SEC,
+                BUMP_PHOTO_DEDUP_SEC,
+            ));
+        }
+    }
+
+    incidents.sort_by(|a, b| {
+        b.trip_start_local_iso
+            .cmp(&a.trip_start_local_iso)
+            .then_with(|| {
+                b.t_sec
+                    .partial_cmp(&a.t_sec)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+
     let catalog = DriveCatalog {
         dcim_root: dcim_root.to_string_lossy().to_string(),
         media_base_url: media_base_url.to_string(),
         media_token: media_token.to_string(),
         trips,
         total_clips,
+        incidents,
     };
 
     Ok((catalog, details))
+}
+
+fn nearest_valid_speed_kmh(gps_samples: &[GpsSample], t_sec: f64, max_delta_sec: f64) -> Option<f64> {
+    let mut best_dist = max_delta_sec;
+    let mut best_speed: Option<f64> = None;
+    for s in gps_samples {
+        if !s.valid || !s.speed_kmh.is_finite() {
+            continue;
+        }
+        let d = (s.t_sec - t_sec).abs();
+        if d <= best_dist {
+            best_dist = d;
+            best_speed = Some(s.speed_kmh);
+        }
+    }
+    best_speed
+}
+
+fn local_peak_g(gsensor_samples: &[GsensorSample], t_sec: f64, window_sec: f64) -> Option<f64> {
+    let mut peak: Option<f64> = None;
+    for s in gsensor_samples {
+        if !s.norm_delta_g.is_finite() {
+            continue;
+        }
+        if (s.t_sec - t_sec).abs() <= window_sec {
+            peak = Some(match peak {
+                Some(p) => p.max(s.norm_delta_g),
+                None => s.norm_delta_g,
+            });
+        }
+    }
+    peak
+}
+
+fn extract_trip_catalog_incidents(
+    trip: &TripSummary,
+    detail: &TripDetail,
+    bump_floor_g: f64,
+    cooldown_sec: f64,
+    photo_dedup_sec: f64,
+) -> Vec<CatalogIncident> {
+    let mut out = Vec::new();
+
+    for pin in &detail.event_pins {
+        out.push(CatalogIncident {
+            id: pin.id.clone(),
+            trip_id: trip.id.clone(),
+            trip_index: trip.index,
+            trip_start_local_iso: trip.start_local_iso.clone(),
+            kind: "photo".to_string(),
+            t_sec: pin.t_sec,
+            label: pin.label.clone(),
+            peak_g: local_peak_g(&detail.gsensor_samples, pin.t_sec, photo_dedup_sec),
+            speed_kmh: nearest_valid_speed_kmh(&detail.gps_samples, pin.t_sec, 5.0),
+            front_photo_rel_path: pin.front_photo_rel_path.clone(),
+            rear_photo_rel_path: pin.rear_photo_rel_path.clone(),
+        });
+    }
+
+    let mut spikes: Vec<(f64, f64)> = detail
+        .gsensor_samples
+        .iter()
+        .filter(|s| s.norm_delta_g.is_finite() && s.norm_delta_g >= bump_floor_g)
+        .map(|s| (s.t_sec, s.norm_delta_g))
+        .collect();
+    spikes.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut clusters: Vec<(f64, f64)> = Vec::new(); // (peak_t_sec, peak_g)
+    for (t_sec, g) in spikes {
+        if let Some(last) = clusters.last_mut() {
+            if t_sec - last.0 <= cooldown_sec {
+                if g > last.1 {
+                    *last = (t_sec, g);
+                }
+                continue;
+            }
+        }
+        clusters.push((t_sec, g));
+    }
+
+    let mut bump_num = 0usize;
+    for (t_sec, peak_g) in clusters {
+        let near_photo = detail
+            .event_pins
+            .iter()
+            .any(|pin| (pin.t_sec - t_sec).abs() <= photo_dedup_sec);
+        if near_photo {
+            continue;
+        }
+        bump_num += 1;
+        out.push(CatalogIncident {
+            id: format!("{}-bump-{bump_num}", trip.id),
+            trip_id: trip.id.clone(),
+            trip_index: trip.index,
+            trip_start_local_iso: trip.start_local_iso.clone(),
+            kind: "bump".to_string(),
+            t_sec,
+            label: "G-Sensor Bump".to_string(),
+            peak_g: Some(peak_g),
+            speed_kmh: nearest_valid_speed_kmh(&detail.gps_samples, t_sec, 5.0),
+            front_photo_rel_path: None,
+            rear_photo_rel_path: None,
+        });
+    }
+
+    out
 }
 
 #[cfg(test)]
@@ -894,6 +1076,93 @@ mod tests {
                 .any(|s| (s.norm_delta_g - 0.5).abs() < 1e-3),
             "expected norm_delta_g == 0.5 for 1500 sample"
         );
+        // Summary incident counts: 1 photo pin at +15s, 1 bump cluster at +1s (0.5g >= 0.35g, >3s from photo)
+        assert_eq!(catalog.trips[0].photo_pin_count, 1);
+        assert_eq!(catalog.trips[0].bump_event_count, 1);
+        assert_eq!(t0.summary.photo_pin_count, 1);
+        assert_eq!(t0.summary.bump_event_count, 1);
+        assert_eq!(catalog.trips[1].photo_pin_count, 0);
+        assert_eq!(catalog.trips[1].bump_event_count, 0);
+    }
+
+    #[test]
+    fn test_count_clustered_bumps_cooldown_and_photo_dedup() {
+        let gsensor = vec![
+            GsensorSample { t_sec: 1.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.20 }, // below threshold
+            GsensorSample { t_sec: 10.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.40 }, // cluster 1 start
+            GsensorSample { t_sec: 14.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.60 }, // same cluster (<= 8s)
+            GsensorSample { t_sec: 18.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.42 }, // same cluster (18-10 <= 8s)
+            GsensorSample { t_sec: 19.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.55 }, // cluster 2 start (> 8s)
+            GsensorSample { t_sec: 48.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.70 }, // deduped by photo at 50.0 (±3s)
+            GsensorSample { t_sec: 53.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.70 }, // deduped by photo at 50.0 (±3s)
+            GsensorSample { t_sec: 54.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.36 }, // cluster 3 (>3s from photo)
+        ];
+        let photo_pins = vec![EventPin {
+            id: "p1".to_string(),
+            t_sec: 50.0,
+            lat: None,
+            lon: None,
+            front_photo_rel_path: None,
+            rear_photo_rel_path: None,
+            label: "Event #1".to_string(),
+        }];
+        assert_eq!(count_clustered_bumps(&gsensor, &photo_pins, 0.35, 8.0, 3.0), 3);
+    }
+
+    #[test]
+    fn test_extract_trip_catalog_incidents_floor_cooldown_dedup_and_telemetry() {
+        let summary = TripSummary {
+            id: "trip-1".to_string(),
+            index: 1,
+            start_local_iso: "2026-12-28T20:00:00".to_string(),
+            end_local_iso: "2026-12-28T20:10:00".to_string(),
+            duration_sec: 600.0,
+            distance_km: 12.0,
+            max_speed_kmh: 95.0,
+            clip_count: 10,
+            has_gps: true,
+            overview_path: vec![],
+            photo_pin_count: 1,
+            bump_event_count: 1,
+        };
+        let detail = TripDetail {
+            summary: summary.clone(),
+            clips: vec![],
+            gps_samples: vec![
+                GpsSample { t_sec: 10.0, lat: -6.2, lon: 106.8, speed_kmh: 72.0, heading_deg: 0.0, valid: true },
+                GpsSample { t_sec: 50.0, lat: -6.21, lon: 106.81, speed_kmh: 90.0, heading_deg: 0.0, valid: true },
+            ],
+            gsensor_samples: vec![
+                GsensorSample { t_sec: 5.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.24 }, // below 0.25 floor
+                GsensorSample { t_sec: 10.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.28 }, // cluster 1
+                GsensorSample { t_sec: 13.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.34 }, // merges into cluster 1 (peak 0.34)
+                GsensorSample { t_sec: 51.0, x: 0.0, y: 0.0, z: 0.0, norm_delta_g: 0.55 }, // within ±3s of photo at 50s -> deduped
+            ],
+            median_gravity: 1.0,
+            event_pins: vec![EventPin {
+                id: "trip-1-pin-1".to_string(),
+                t_sec: 50.0,
+                lat: Some(-6.21),
+                lon: Some(106.81),
+                front_photo_rel_path: Some("201photo/front/a.jpg".to_string()),
+                rear_photo_rel_path: None,
+                label: "Event #1".to_string(),
+            }],
+        };
+
+        let incidents = extract_trip_catalog_incidents(&summary, &detail, 0.25, 8.0, 3.0);
+        assert_eq!(incidents.len(), 2);
+
+        let photo = incidents.iter().find(|i| i.kind == "photo").unwrap();
+        assert_eq!(photo.t_sec, 50.0);
+        assert_eq!(photo.peak_g, Some(0.55));
+        assert_eq!(photo.speed_kmh, Some(90.0));
+        assert_eq!(photo.front_photo_rel_path.as_deref(), Some("201photo/front/a.jpg"));
+
+        let bump = incidents.iter().find(|i| i.kind == "bump").unwrap();
+        assert_eq!(bump.t_sec, 13.0);
+        assert_eq!(bump.peak_g, Some(0.34));
+        assert_eq!(bump.speed_kmh, Some(72.0));
     }
 
     #[test]

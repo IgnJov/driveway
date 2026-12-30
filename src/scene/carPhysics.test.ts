@@ -100,4 +100,48 @@ describe("carPhysics", () => {
 
     car.dispose();
   });
+
+  it("tracks elevated Y, activates brake glow, and turns on headlights in daytime tunnels", () => {
+    const car = createOvercookedCar("van");
+    car.update(
+      {
+        x: 4,
+        z: 8,
+        y: 2.78,
+        inTunnel: true,
+        headingRad: 0,
+        speedKmh: 45,
+        pitchRad: 0.05,
+        rollRad: 0,
+        bounceY: 0,
+        braking: true,
+        bumpAlert: false,
+        hasGps: true,
+      },
+      "day",
+      0.016,
+      1.0,
+    );
+
+    expect(car.group.position.y).toBeCloseTo(2.78, 3);
+
+    const brakeGlows: boolean[] = [];
+    const conesVisible: boolean[] = [];
+    car.group.traverse((obj) => {
+      if (obj.name === "brake-glow") {
+        brakeGlows.push(obj.visible);
+      }
+      const mesh = obj as { geometry?: { type?: string }; visible: boolean };
+      if (mesh.geometry?.type === "ConeGeometry") {
+        conesVisible.push(mesh.visible);
+      }
+    });
+
+    expect(brakeGlows.length).toBe(2);
+    expect(brakeGlows.every(Boolean)).toBe(true);
+    expect(conesVisible.length).toBe(2);
+    expect(conesVisible.every(Boolean)).toBe(true);
+
+    car.dispose();
+  });
 });

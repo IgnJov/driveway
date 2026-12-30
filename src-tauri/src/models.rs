@@ -1,4 +1,21 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogIncident {
+    pub id: String,
+    pub trip_id: String,
+    pub trip_index: usize,
+    pub trip_start_local_iso: String,
+    pub kind: String,
+    pub t_sec: f64,
+    pub label: String,
+    pub peak_g: Option<f64>,
+    pub speed_kmh: Option<f64>,
+    pub front_photo_rel_path: Option<String>,
+    pub rear_photo_rel_path: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -8,6 +25,8 @@ pub struct DriveCatalog {
     pub media_token: String,
     pub trips: Vec<TripSummary>,
     pub total_clips: usize,
+    #[serde(default)]
+    pub incidents: Vec<CatalogIncident>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,6 +42,10 @@ pub struct TripSummary {
     pub clip_count: usize,
     pub has_gps: bool,
     pub overview_path: Vec<[f64; 3]>,
+    #[serde(default)]
+    pub photo_pin_count: usize,
+    #[serde(default)]
+    pub bump_event_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +154,65 @@ fn default_stream_quality() -> String {
     "1080p".to_string()
 }
 
+fn default_export_channel() -> String {
+    "front".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportClipRequest {
+    pub trip_id: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub output_path: String,
+    #[serde(default = "default_export_channel")]
+    pub channel: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportClipResult {
+    pub output_path: String,
+    pub duration_sec: f64,
+    pub bytes_written: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportGpxResult {
+    pub output_path: String,
+    pub point_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TripBookmark {
+    pub id: String,
+    pub trip_key: String,
+    pub t_sec: f64,
+    pub label: String,
+    pub created_at_iso: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryMetadata {
+    #[serde(default)]
+    pub trip_names: HashMap<String, String>,
+    #[serde(default)]
+    pub trip_notes: HashMap<String, String>,
+    #[serde(default)]
+    pub bookmarks: Vec<TripBookmark>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveTripResult {
+    pub archive_dir: String,
+    pub files_copied: usize,
+    pub bytes_copied: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -196,5 +278,22 @@ mod tests {
         assert_eq!(road.layer, 0);
         assert!(!road.is_bridge);
         assert!(!road.is_tunnel);
+    }
+
+    #[test]
+    fn test_trip_summary_deserializes_legacy_json_without_incident_counts() {
+        let legacy = r#"{"id":"trip-1","index":1,"startLocalIso":"2026-12-28T12:00:00","endLocalIso":"2026-12-28T12:10:00","durationSec":600.0,"distanceKm":5.0,"maxSpeedKmh":60.0,"clipCount":10,"hasGps":true,"overviewPath":[]}"#;
+        let summary: TripSummary =
+            serde_json::from_str(legacy).expect("deserialize legacy TripSummary");
+        assert_eq!(summary.photo_pin_count, 0);
+        assert_eq!(summary.bump_event_count, 0);
+    }
+
+    #[test]
+    fn test_drive_catalog_deserializes_legacy_json_without_incidents() {
+        let legacy = r#"{"dcimRoot":"D:\\DCIM","mediaBaseUrl":"http://127.0.0.1:1234","mediaToken":"tok","trips":[],"totalClips":0}"#;
+        let cat: DriveCatalog =
+            serde_json::from_str(legacy).expect("deserialize legacy DriveCatalog");
+        assert!(cat.incidents.is_empty());
     }
 }

@@ -45,8 +45,8 @@ export const MOOD_PALETTES: Record<LightingMood, MoodPalette> = {
   day: {
     bg: 0xdff2ec,
     fog: 0xdff2ec,
-    fogNear: 180,
-    fogFar: 620,
+    fogNear: 140,
+    fogFar: 440,
     hemiSky: 0xfffdf5,
     hemiGround: 0x89b99c,
     hemiIntensity: 1.05,
@@ -60,8 +60,8 @@ export const MOOD_PALETTES: Record<LightingMood, MoodPalette> = {
   sunset: {
     bg: 0xf7b98f,
     fog: 0xf2b08a,
-    fogNear: 160,
-    fogFar: 560,
+    fogNear: 130,
+    fogFar: 410,
     hemiSky: 0xffd5b0,
     hemiGround: 0x7c5a6d,
     hemiIntensity: 0.9,
@@ -75,8 +75,8 @@ export const MOOD_PALETTES: Record<LightingMood, MoodPalette> = {
   night: {
     bg: 0x202d52,
     fog: 0x25355e,
-    fogNear: 150,
-    fogFar: 560,
+    fogNear: 120,
+    fogFar: 400,
     hemiSky: 0x7c9ad8,
     hemiGround: 0x3b4d6e,
     hemiIntensity: 1.35,

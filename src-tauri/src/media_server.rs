@@ -324,6 +324,10 @@ impl MediaServerHandle {
         }
     }
 
+    pub fn dcim_root(&self) -> Option<PathBuf> {
+        self.dcim_root.read().ok().and_then(|guard| guard.clone())
+    }
+
     pub fn encoder_name(&self) -> &'static str {
         self.encoder.name
     }

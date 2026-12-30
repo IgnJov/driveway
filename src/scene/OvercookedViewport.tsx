@@ -29,13 +29,27 @@ import {
   buildStreetSignpostsGroup,
   buildWorldOverviewBoard,
 } from "./pinsAndSignposts";
-import { cellKeyString, getCorridorCells, type LocalProjector } from "./projection";
-import { computeSmoothedRoadSnap, type ProjectedRoad, type SnapOffset } from "./roadSnap";
+import { NavMap2D } from "./NavMap2D";
+import type { NavMapStyle } from "./navMapMath";
+import {
+  cellKeyString,
+  getCorridorCells,
+  getLookaheadRouteCells,
+  latLonToCell,
+  type LocalProjector,
+} from "./projection";
+import {
+  computeSmoothedRoadSnap,
+  formatRoadClassLabel,
+  type ProjectedRoad,
+  type SnapOffset,
+} from "./roadSnap";
 
 export interface OvercookedViewportProps {
   tripDetail: TripDetail | null;
   allTrips: TripSummary[];
   currentTimeSec: number;
+  playbackSpeed?: number;
   settings: AppSettings;
   mediaBaseUrl: string;
   mediaToken: string;
@@ -44,7 +58,7 @@ export interface OvercookedViewportProps {
   onSelectTrip: (tripId: string) => void;
   onCameraModeChange?: (mode: "isometric" | "arcade" | "overview") => void;
   onLightingMoodChange?: (mood: AppSettings["lightingMood"]) => void;
-  onMapQualityChange?: (q: "full" | "lite") => void;
+  onMapQualityChange?: (q: AppSettings["mapQuality"]) => void;
 }
 
 /**
@@ -148,6 +162,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   tripDetail,
   allTrips,
   currentTimeSec,
+  playbackSpeed = 1,
   settings,
   mediaBaseUrl,
   mediaToken,
@@ -170,6 +185,14 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     headingDeg: number;
     hasGps: boolean;
   }>({ speedKmh: 0, headingDeg: 0, hasGps: false });
+  const [roadHud, setRoadHud] = useState<{
+    name: string | null;
+    roadClass: string | null;
+    isBridge: boolean;
+    isTunnel: boolean;
+  }>({ name: null, roadClass: null, isBridge: false, isTunnel: false });
+  const [navMapStyle, setNavMapStyle] = useState<NavMapStyle>("dark");
+  const [navResetSignal, setNavResetSignal] = useState(0);
   const triggerCorridorStreamRef = useRef<((lat: number, lon: number) => void) | null>(null);
   const hadValidGpsRef = useRef(false);
   const gpsLostSinceRef = useRef<number | null>(null);
@@ -179,6 +202,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     tripDetail,
     allTrips,
     currentTimeSec,
+    playbackSpeed,
     settings,
     requestOsmCell,
     onSeek,
@@ -189,6 +213,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     tripDetail,
     allTrips,
     currentTimeSec,
+    playbackSpeed,
     settings,
     requestOsmCell,
     onSeek,
@@ -268,6 +293,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       ),
     );
     const lightingRig = createLightingRig(scene, initialMood);
+    scene.fog = initialQuality === "lite" ? null : lightingRig.fog;
     const postRig = createPostProcessRig(renderer, scene, camera);
     postRig.resize(width, height);
 
@@ -366,9 +392,9 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         return;
       }
 
-      // Hover raycast against active EventPins
+      // Hover raycast against active EventPins, then route ribbon
       const world = worldRef.current;
-      if (!world || propsRef.current.settings.cameraMode === "overview" || !world.activePinsGroup) {
+      if (!world || propsRef.current.settings.cameraMode === "overview") {
         setHoveredPin(null);
         return;
       }
@@ -376,19 +402,28 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       pointerNdc.x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
       pointerNdc.y = -((e.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(world.activePinsGroup.children, true);
-      const pinHit = hits.find((h) => h.object.userData?.eventPin);
-      if (pinHit) {
-        const pin = pinHit.object.userData.eventPin as EventPin;
-        dom.style.cursor = "pointer";
-        setHoveredPin({
-          pin,
-          screenX: e.clientX - rect.left,
-          screenY: e.clientY - rect.top,
-        });
+      if (world.activePinsGroup) {
+        const hits = raycaster.intersectObjects(world.activePinsGroup.children, true);
+        const pinHit = hits.find((h) => h.object.userData?.eventPin);
+        if (pinHit) {
+          const pin = pinHit.object.userData.eventPin as EventPin;
+          dom.style.cursor = "pointer";
+          setHoveredPin({
+            pin,
+            screenX: e.clientX - rect.left,
+            screenY: e.clientY - rect.top,
+          });
+          return;
+        }
+      }
+
+      setHoveredPin(null);
+      if (world.activeRibbonGroup) {
+        const ribbonHits = raycaster.intersectObjects(world.activeRibbonGroup.children, true);
+        const ribbonHit = ribbonHits.find((h) => h.object.userData?.isRouteRibbon);
+        dom.style.cursor = ribbonHit ? "pointer" : "grab";
       } else {
         dom.style.cursor = "grab";
-        setHoveredPin(null);
       }
     };
 
@@ -422,6 +457,21 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         if (pinHit) {
           const pin = pinHit.object.userData.eventPin as EventPin;
           propsRef.current.onSeek(pin.tSec);
+          return;
+        }
+      }
+
+      if (world.activeRibbonGroup) {
+        const ribbonHits = raycaster.intersectObjects(world.activeRibbonGroup.children, true);
+        const ribbonHit = ribbonHits.find((h) => h.object.userData?.isRouteRibbon);
+        if (ribbonHit) {
+          const nearest = world.activeRibbonGroup.userData.findNearestTimeSec?.(
+            ribbonHit.point.x,
+            ribbonHit.point.z,
+          ) as number | null | undefined;
+          if (typeof nearest === "number" && Number.isFinite(nearest)) {
+            propsRef.current.onSeek(nearest);
+          }
         }
       }
     };
@@ -449,14 +499,43 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     const triggerCorridorStream = (lat: number, lon: number) => {
       const world = worldRef.current;
       if (!world || !world.projector) return;
+      const MAX_INFLIGHT = 4;
+      const speed = propsRef.current.playbackSpeed ?? 1;
       const quality: "full" | "lite" =
         propsRef.current.settings.mapQuality === "lite" ? "lite" : "full";
-      const cells = getCorridorCells(lat, lon, quality === "lite" ? 0 : 1);
+      const detail = propsRef.current.tripDetail;
+
+      // Prioritize: 1) current cell, 2) lookahead route cells, 3) side ring cells (only full & <4x)
+      const orderedCells: Array<{ cellX: number; cellY: number }> = [];
+      const seenKeys = new Set<string>();
+      const pushCell = (c: { cellX: number; cellY: number }) => {
+        const k = cellKeyString(c.cellX, c.cellY);
+        if (!seenKeys.has(k)) {
+          seenKeys.add(k);
+          orderedCells.push(c);
+        }
+      };
+
+      pushCell(latLonToCell(lat, lon));
+      if (detail && detail.gpsSamples.length > 0) {
+        const lookahead = getLookaheadRouteCells(
+          detail.gpsSamples,
+          propsRef.current.currentTimeSec,
+          speed,
+          speed >= 4 ? 6 : 3,
+        );
+        for (const c of lookahead) pushCell(c);
+      }
+      if (quality === "full" && speed < 4) {
+        for (const c of getCorridorCells(lat, lon, 1)) pushCell(c);
+      }
+
       const fallbackRoutePts: [number, number][] = (
-        propsRef.current.tripDetail?.summary.overviewPath ?? []
+        detail?.summary.overviewPath ?? []
       ).map(([la, lo]) => [la, lo]);
 
-      for (const { cellX, cellY } of cells) {
+      for (const { cellX, cellY } of orderedCells) {
+        if (world.inflightCells.size >= MAX_INFLIGHT) break;
         const key = cellKeyString(cellX, cellY);
         if (world.loadedCells.has(key) || world.inflightCells.has(key)) continue;
         world.inflightCells.add(key);
@@ -477,12 +556,14 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
               setOfflineMode(true);
             }
 
+            const effectiveQuality: "full" | "lite" =
+              (propsRef.current.playbackSpeed ?? 1) >= 4 ? "lite" : w.mapQuality;
             const cellGroup = buildCellGroup(
               data,
               w.projector,
               fallbackRoutePts,
               w.currentMood,
-              w.mapQuality,
+              effectiveQuality,
             );
             cellGroup.userData.cellKey = key;
             cellGroup.userData.popStartSec = -1;
@@ -491,14 +572,18 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             w.cellsGroup.add(cellGroup);
 
             if (data.roads.length > 0) {
-              for (const road of data.roads) {
+              for (let idx = 0; idx < data.roads.length; idx += 1) {
+                const road = data.roads[idx];
                 if (road.points.length >= 2) {
                   w.projectedRoads.push({
+                    id: `${key}:${idx}`,
+                    name: road.name,
                     points: road.points.map(([rLat, rLon]) =>
                       w.projector!.latLonToMeters(rLat, rLon),
                     ),
                     widthM: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
                     roadClass: road.class,
+                    isBridge: road.isBridge,
                     isTunnel: road.isTunnel,
                     layer: road.layer,
                   });
@@ -529,6 +614,10 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
     const animate = (nowMs: number) => {
       rafId = requestAnimationFrame(animate);
+      if (propsRef.current.settings.mapQuality === "2d") {
+        lastTimeMs = nowMs;
+        return;
+      }
       const isLite = propsRef.current.settings.mapQuality === "lite";
       if (isLite && nowMs - lastRenderMs < 33) {
         return;
@@ -589,15 +678,31 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           world.snapOffset,
           dtSec,
         );
-        if (world.activeRibbonGroup) {
-          world.activeRibbonGroup.position.x = world.snapOffset.x;
-          world.activeRibbonGroup.position.z = world.snapOffset.z;
-        }
+        const snappedY = world.snapOffset.y ?? 0.08;
         const pose = {
           ...rawPose,
           x: rawPose.x + world.snapOffset.x,
           z: rawPose.z + world.snapOffset.z,
+          y: snappedY,
+          inTunnel: Boolean(world.snapOffset.isTunnel),
         };
+        const nextRoadName = world.snapOffset.roadName ?? null;
+        const nextRoadClass = world.snapOffset.roadClass ?? null;
+        const nextIsBridge = Boolean(world.snapOffset.isBridge);
+        const nextIsTunnel = Boolean(world.snapOffset.isTunnel);
+        setRoadHud((prev) =>
+          prev.name === nextRoadName &&
+          prev.roadClass === nextRoadClass &&
+          prev.isBridge === nextIsBridge &&
+          prev.isTunnel === nextIsTunnel
+            ? prev
+            : {
+                name: nextRoadName,
+                roadClass: nextRoadClass,
+                isBridge: nextIsBridge,
+                isTunnel: nextIsTunnel,
+              },
+        );
         setGpsLost((prev) => (prev === !pose.hasGps ? prev : !pose.hasGps));
         const roundedSpeed = Math.round(rawPose.speedKmh);
         const headingDeg =
@@ -658,8 +763,9 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           pose.z + sunOffset[2],
         );
 
-        // Periodically stream 3×3 OSM corridor cells around the car
-        if (nowMs - lastCellCheckMs > 600 && pose.hasGps) {
+        // Periodically stream prioritized OSM corridor + lookahead cells around the car
+        const checkIntervalMs = (propsRef.current.playbackSpeed ?? 1) >= 4 ? 250 : 500;
+        if (nowMs - lastCellCheckMs > checkIntervalMs && pose.hasGps) {
           lastCellCheckMs = nowMs;
           const ll = world.projector.metersToLatLon(pose.x, pose.z);
           triggerCorridorStream(ll.lat, ll.lon);
@@ -684,7 +790,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         // Camera framing
         const z = orbitRef.current.zoomScale;
         const yaw = orbitRef.current.yawOffset;
-        desiredTarget.set(pose.x, 1.5, pose.z);
+        desiredTarget.set(pose.x, snappedY + 1.5, pose.z);
 
         if (cfg.cameraMode === "arcade") {
           const behindDist = 26 * z;
@@ -777,6 +883,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     world.signpostNames.clear();
     setOfflineMode(false);
     setHoveredPin(null);
+    setRoadHud({ name: null, roadClass: null, isBridge: false, isTunnel: false });
     hadValidGpsRef.current = false;
     gpsLostSinceRef.current = null;
     setShowGpsLostCard(false);
@@ -825,6 +932,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   useEffect(() => {
     const world = worldRef.current;
     if (!world) return;
+    if (settings.mapQuality === "2d") return;
 
     const nextQuality: "full" | "lite" =
       settings.mapQuality === "lite" ? "lite" : "full";
@@ -836,6 +944,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     );
     world.renderer.shadowMap.enabled = nextQuality !== "lite";
     world.renderer.shadowMap.needsUpdate = true;
+    world.scene.fog = nextQuality === "lite" ? null : world.lightingRig.fog;
 
     disposeObject3D(world.cellsGroup);
     world.cellsGroup.clear();
@@ -879,6 +988,66 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     world.overviewGroup.add(board);
   }, [allTrips, tripDetail?.summary.id]);
 
+  // Low-priority background corridor pre-warmer for active trip overviewPath
+  useEffect(() => {
+    const overviewPath = tripDetail?.summary.overviewPath;
+    if (!tripDetail || !overviewPath || overviewPath.length === 0) return;
+
+    const seen = new Set<string>();
+    const queue: Array<{ cellX: number; cellY: number }> = [];
+    for (const pt of overviewPath) {
+      if (queue.length >= 24) break;
+      const [lat, lon] = pt;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+      const cell = latLonToCell(lat, lon);
+      const key = cellKeyString(cell.cellX, cell.cellY);
+      if (!seen.has(key)) {
+        seen.add(key);
+        queue.push(cell);
+      }
+    }
+    if (queue.length === 0) return;
+
+    let cancelled = false;
+    let timerId: number | null = null;
+    let idx = 0;
+
+    const pump = () => {
+      if (cancelled || idx >= queue.length) return;
+      const w = worldRef.current;
+      if (!w || w.inflightCells.size > 0) {
+        timerId = window.setTimeout(pump, 900);
+        return;
+      }
+      while (idx < queue.length) {
+        const next = queue[idx];
+        const key = cellKeyString(next.cellX, next.cellY);
+        if (!w.loadedCells.has(key) && !w.inflightCells.has(key)) {
+          idx += 1;
+          void propsRef.current
+            .requestOsmCell(next.cellX, next.cellY)
+            .catch(() => {
+              // Ignore background pre-warm errors; foreground streamer retries on demand
+            })
+            .finally(() => {
+              if (!cancelled) {
+                timerId = window.setTimeout(pump, 900);
+              }
+            });
+          return;
+        }
+        idx += 1;
+      }
+    };
+
+    timerId = window.setTimeout(pump, 900);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tripDetail?.summary.id]);
+
   const polaroidFrontUrl = useMemo(
     () =>
       hoveredPin
@@ -900,11 +1069,43 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   );
   const activeLightingLabel = LIGHTING_ORDER[activeLightingIdx]?.label ?? "Auto";
 
+  // Keep MiniSpeedometer & GPS Lost state live while 3D WebGL loop is paused in 2D mode
+  useEffect(() => {
+    if (settings.mapQuality !== "2d") return;
+    if (!tripDetail || tripDetail.gpsSamples.length === 0) {
+      setSpeedoHud((prev) =>
+        !prev.hasGps && prev.speedKmh === 0 ? prev : { speedKmh: 0, headingDeg: 0, hasGps: false },
+      );
+      setGpsLost(true);
+      setShowGpsLostCard(Boolean(tripDetail));
+      return;
+    }
+    const samples = tripDetail.gpsSamples;
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].tSec <= currentTimeSec) lo = mid;
+      else hi = mid - 1;
+    }
+    const s = samples[lo];
+    const nextSpeed = s.valid ? Math.round(s.speedKmh) : 0;
+    const nextHeading = s.valid ? Math.round(s.headingDeg) : 0;
+    setSpeedoHud((prev) =>
+      prev.hasGps === s.valid && prev.speedKmh === nextSpeed && prev.headingDeg === nextHeading
+        ? prev
+        : { speedKmh: nextSpeed, headingDeg: nextHeading, hasGps: s.valid },
+    );
+    setGpsLost(!s.valid);
+    setShowGpsLostCard(!s.valid);
+  }, [settings.mapQuality, tripDetail, currentTimeSec]);
+
   const handleResetView = () => {
     orbitRef.current.yawOffset = 0;
     orbitRef.current.pitchOffset = 0;
     orbitRef.current.zoomScale = 1;
     orbitRef.current.swoopProgress = 0;
+    setNavResetSignal((n) => n + 1);
   };
 
   const handleCycleLighting = () => {
@@ -912,83 +1113,130 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     onLightingMoodChange?.(next.id);
   };
 
+  const is2D = settings.mapQuality === "2d";
+
   return (
-    <div className="relative h-full w-full overflow-hidden select-none bg-[#1b2645]">
+    <div className="group/map relative h-full w-full overflow-hidden select-none bg-[#090c11]">
       <div ref={containerRef} className="h-full w-full" />
+
+      {is2D && (
+        <NavMap2D
+          tripDetail={tripDetail}
+          currentTimeSec={currentTimeSec}
+          style={navMapStyle}
+          onStyleChange={setNavMapStyle}
+          onSeek={onSeek}
+          resetSignal={navResetSignal}
+          showRecenter={false}
+        />
+      )}
 
       {/* Subtle status corner badges (bottom-right so top quick HUD never overlaps) */}
       <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex flex-col items-end gap-1.5">
-        {inflightCount > 0 && settings.cameraMode !== "overview" && (
-          <div className="flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-medium tracking-wide text-sky-200 shadow backdrop-blur-sm">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" />
+        {!is2D && settings.cameraMode !== "overview" && (roadHud.name || roadHud.roadClass) && (() => {
+          const classLabel = formatRoadClassLabel(roadHud.roadClass);
+          return (
+            <div className="flex max-w-[calc(100%-156px)] sm:max-w-[260px] items-center gap-1.5 rounded-full border border-white/10 bg-[#090b0f]/80 px-2.5 py-1 text-[11px] font-medium text-zinc-100 shadow backdrop-blur-md">
+              <span className="truncate font-semibold">{roadHud.name || "Unnamed Road"}</span>
+              {classLabel && (
+                <span className="shrink-0 text-zinc-400">· {classLabel}</span>
+              )}
+              {roadHud.isBridge && (
+                <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                  Bridge
+                </span>
+              )}
+              {roadHud.isTunnel && (
+                <span className="shrink-0 rounded-full bg-sky-400/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                  Tunnel
+                </span>
+              )}
+            </div>
+          );
+        })()}
+        {!is2D && inflightCount > 0 && settings.cameraMode !== "overview" && (
+          <div className="flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-[#090b0f]/80 px-2.5 py-1 text-[11px] font-medium tracking-wide text-sky-200 shadow backdrop-blur-md">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300 motion-reduce:animate-none" />
             Streaming OSM tiles...
           </div>
         )}
-        {offlineMode && settings.cameraMode !== "overview" && (
-          <div className="rounded-full border border-amber-400/30 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 shadow backdrop-blur-sm">
+        {!is2D && offlineMode && settings.cameraMode !== "overview" && (
+          <div className="rounded-full border border-amber-400/30 bg-[#090b0f]/80 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 shadow backdrop-blur-md">
             Offline Map Mode
           </div>
         )}
         {gpsLost && !showGpsLostCard && settings.cameraMode !== "overview" && (
-          <div className="rounded-full border border-rose-400/40 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-200 shadow backdrop-blur-sm">
+          <div className="rounded-full border border-rose-400/40 bg-[#090b0f]/80 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-200 shadow backdrop-blur-md">
             GPS Signal Lost
           </div>
         )}
       </div>
 
-      {/* Compact on-map quick HUD (top-right) */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex max-w-[calc(100%-20px)] flex-wrap items-center justify-end gap-1.5">
-        <div className="flex items-center rounded-full border border-white/10 bg-zinc-950/85 p-0.5 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm">
-          {(
-            [
-              { id: "isometric", label: "Iso" },
-              { id: "arcade", label: "Arcade" },
-              { id: "overview", label: "Overview" },
-            ] as const
-          ).map((mode) => {
-            const active = settings.cameraMode === mode.id;
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => onCameraModeChange?.(mode.id)}
-                className={`rounded-full px-2 py-0.5 transition ${
-                  active
-                    ? "bg-amber-400 text-zinc-950 shadow-sm"
-                    : "text-zinc-200 hover:bg-white/10"
-                }`}
-              >
-                {mode.label}
-              </button>
-            );
-          })}
-        </div>
+      {/* Unified frosted map HUD dock (top-right, dims slightly when idle) */}
+      <div className="cockpit-dock absolute right-2.5 top-2.5 z-10 flex max-w-[calc(100%-20px)] flex-wrap items-center justify-end gap-1 rounded-full px-1.5 py-1 text-[11px] font-medium text-zinc-200 opacity-85 transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100 group-hover/map:opacity-100">
+        {!is2D && (
+          <>
+            <div role="group" aria-label="Camera mode" className="flex items-center gap-1">
+              {(
+                [
+                  { id: "isometric", label: "Iso" },
+                  { id: "arcade", label: "Arcade" },
+                  { id: "overview", label: "Overview" },
+                ] as const
+              ).map((mode) => {
+                const active = settings.cameraMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onCameraModeChange?.(mode.id)}
+                    title={mode.id === "overview" ? "Overview camera" : `${mode.label} camera`}
+                    className={`rounded-full px-2 py-0.5 transition ${
+                      active
+                        ? "bg-amber-400 font-semibold text-zinc-950 shadow-sm"
+                        : "text-zinc-200 hover:bg-white/10"
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden="true" />
+          </>
+        )}
 
         <button
           type="button"
           onClick={handleResetView}
-          title="Reset camera angle & zoom"
-          className="rounded-full border border-white/10 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm transition hover:bg-zinc-900"
+          title={is2D ? "Re-center & reset zoom" : "Reset camera angle & zoom"}
+          className="rounded-full px-2 py-0.5 text-zinc-200 transition hover:bg-white/10"
         >
-          Reset
+          {is2D ? "Re-center" : "Reset"}
         </button>
 
-        {onLightingMoodChange && (
+        {!is2D && onLightingMoodChange && (
           <button
             type="button"
             onClick={handleCycleLighting}
+            aria-label={`Lighting mood: ${activeLightingLabel}. Click to cycle`}
             title="Cycle lighting mood (Auto / Day / Golden / Night)"
-            className="rounded-full border border-white/10 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shadow-lg backdrop-blur-sm transition hover:bg-zinc-900"
+            className="rounded-full px-2 py-0.5 text-amber-200 transition hover:bg-white/10"
           >
             {activeLightingLabel}
           </button>
         )}
 
-        <div className="flex items-center rounded-full border border-white/10 bg-zinc-950/85 p-0.5 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm">
+        <span className="mx-0.5 h-3.5 w-px bg-white/15" aria-hidden="true" />
+
+        <div role="group" aria-label="Map quality" className="flex items-center gap-1">
           {(
             [
               { id: "full", label: "Full" },
               { id: "lite", label: "Lite" },
+              { id: "2d", label: "2D" },
             ] as const
           ).map((q) => {
             const active = (settings.mapQuality ?? "full") === q.id;
@@ -996,15 +1244,18 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
               <button
                 key={q.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onMapQualityChange?.(q.id)}
                 title={
-                  q.id === "lite"
-                    ? "Lite 3D mode (flat footprints, 30 fps, 1 cell)"
-                    : "Full 3D diorama mode"
+                  q.id === "2d"
+                    ? "2D dark navigation / satellite map"
+                    : q.id === "lite"
+                      ? "Lite 3D mode (flat footprints, 30 fps, 1 cell)"
+                      : "Full 3D diorama mode"
                 }
                 className={`rounded-full px-2 py-0.5 transition ${
                   active
-                    ? "bg-amber-400 text-zinc-950 shadow-sm"
+                    ? "bg-amber-400 font-semibold text-zinc-950 shadow-sm"
                     : "text-zinc-200 hover:bg-white/10"
                 }`}
               >
@@ -1040,10 +1291,16 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         const nextFixSec = findNextValidGpsTime(tripDetail, currentTimeSec);
         return (
           <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center bg-zinc-950/35 backdrop-blur-[2px]">
-            <div className="pointer-events-auto flex max-w-[240px] flex-col items-center gap-2 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3.5 text-center shadow-2xl">
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-400" />
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto flex max-w-[240px] flex-col items-center gap-2 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3.5 text-center shadow-2xl"
+            >
+              {nextFixSec !== null && (
+                <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-400 motion-reduce:animate-none" />
+              )}
               <div className="text-xs font-semibold text-amber-200">
-                Acquiring GPS Signal...
+                {nextFixSec !== null ? "Acquiring GPS Signal..." : "GPS Signal Lost"}
               </div>
               <p className="text-[11px] leading-snug text-zinc-300">
                 {nextFixSec !== null
@@ -1065,38 +1322,44 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       })()}
 
       {/* Polaroid EventPin hover preview */}
-      {hoveredPin && activePolaroidUrl && settings.cameraMode !== "overview" && (
-        <div
-          className="absolute z-20 w-44 rounded-lg bg-[#fffdf7] p-1.5 pb-2.5 shadow-2xl border border-amber-900/15"
-          style={{
-            left: Math.max(8, hoveredPin.screenX - 88),
-            top: Math.max(8, hoveredPin.screenY - 160),
-          }}
-        >
-          <img
-            src={activePolaroidUrl}
-            alt={hoveredPin.pin.label}
-            className="h-24 w-full rounded object-cover bg-slate-200"
-          />
-          <div className="mt-1 flex items-center justify-between gap-1 px-0.5">
-            <span className="truncate text-[11px] font-bold text-slate-800">
-              {hoveredPin.pin.label}
-            </span>
-            {polaroidRearUrl && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowRearPolaroid((v) => !v);
-                }}
-                className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-amber-100 hover:bg-slate-700"
-              >
-                {showRearPolaroid ? "Front" : "Rear"}
-              </button>
-            )}
+      {hoveredPin && activePolaroidUrl && settings.cameraMode !== "overview" && (() => {
+        const w = containerRef.current?.clientWidth ?? 640;
+        const h = containerRef.current?.clientHeight ?? 480;
+        const left = Math.min(Math.max(8, hoveredPin.screenX - 88), Math.max(8, w - 184));
+        const top =
+          hoveredPin.screenY - 160 < 8
+            ? Math.min(Math.max(8, hoveredPin.screenY + 18), Math.max(8, h - 148))
+            : Math.max(8, hoveredPin.screenY - 160);
+        return (
+          <div
+            className="absolute z-20 w-44 rounded-lg bg-[#fffdf7] p-1.5 pb-2.5 shadow-2xl border border-amber-900/15"
+            style={{ left, top }}
+          >
+            <img
+              src={activePolaroidUrl}
+              alt={hoveredPin.pin.label}
+              className="h-24 w-full rounded object-cover bg-slate-200"
+            />
+            <div className="mt-1 flex items-center justify-between gap-1 px-0.5">
+              <span className="truncate text-[11px] font-bold text-slate-800">
+                {hoveredPin.pin.label}
+              </span>
+              {polaroidRearUrl && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowRearPolaroid((v) => !v);
+                  }}
+                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-amber-100 hover:bg-slate-700"
+                >
+                  {showRearPolaroid ? "Front" : "Rear"}
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

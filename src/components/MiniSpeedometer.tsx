@@ -81,15 +81,19 @@ export function MiniSpeedometer({
 
   return (
     <div
-      className={`pointer-events-none flex h-[108px] w-[116px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-zinc-950/85 shadow-xl backdrop-blur-sm transition-opacity duration-200 ${
-        hasGps ? "opacity-100" : "opacity-50"
+      className={`pointer-events-none flex h-[108px] w-[116px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#090b0f]/80 shadow-[0_12px_28px_rgba(0,0,0,0.55)] backdrop-blur-md transition-opacity duration-200 motion-reduce:transition-none ${
+        hasGps ? "opacity-100" : "opacity-90"
       }`}
     >
       <svg
         viewBox="0 0 120 112"
         className="h-full w-full"
         role="img"
-        aria-label={hasGps ? `${Math.round(clamped)} km/h` : "GPS signal lost"}
+        aria-label={
+          hasGps
+            ? `Speed ${Math.round(clamped)} km/h, heading ${Math.round(normHeading)} degrees ${cardinal}`
+            : "Speedometer: GPS signal lost"
+        }
       >
         {/* Background 240° track arc */}
         <path
@@ -109,7 +113,7 @@ export function MiniSpeedometer({
           strokeLinecap="round"
           strokeDasharray={ARC_LENGTH}
           strokeDashoffset={dashOffset}
-          className="transition-[stroke-dashoffset,stroke] duration-150 ease-out"
+          className="transition-[stroke-dashoffset,stroke] duration-150 ease-out motion-reduce:transition-none"
         />
 
         {/* Tick marks every 20 km/h */}
@@ -129,10 +133,11 @@ export function MiniSpeedometer({
 
         {/* Animated needle */}
         <g
-          transform={`rotate(${angleDeg} ${CX} ${CY})`}
+          className="transition-transform duration-150 ease-out motion-reduce:transition-none"
           style={{
+            transform: `rotate(${angleDeg}deg)`,
             transformOrigin: `${CX}px ${CY}px`,
-            transition: "transform 150ms ease-out",
+            transformBox: "view-box",
           }}
         >
           <line
@@ -154,10 +159,10 @@ export function MiniSpeedometer({
           x={CX}
           y={84}
           textAnchor="middle"
-          fill={hasGps ? "#f8fafc" : "#94a3b8"}
+          fill={hasGps ? "#f8fafc" : "#cbd5e1"}
           fontSize="19"
           fontWeight="700"
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+          style={{ fontVariantNumeric: "tabular-nums" }}
         >
           {hasGps ? Math.round(clamped) : "--"}
         </text>
@@ -165,8 +170,8 @@ export function MiniSpeedometer({
           x={CX}
           y={94}
           textAnchor="middle"
-          fill="#94a3b8"
-          fontSize="7"
+          fill="#cbd5e1"
+          fontSize="8.5"
           fontWeight="600"
           letterSpacing="0.8"
         >
@@ -174,12 +179,12 @@ export function MiniSpeedometer({
         </text>
         <text
           x={CX}
-          y={105}
+          y={106}
           textAnchor="middle"
-          fill={hasGps ? "#fde68a" : "#94a3b8"}
-          fontSize="8.5"
+          fill={hasGps ? "#fde68a" : "#fda4af"}
+          fontSize="10"
           fontWeight="600"
-          fontFamily="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+          style={{ fontVariantNumeric: "tabular-nums" }}
         >
           {hasGps ? `${Math.round(normHeading)}° ${cardinal}` : "NO GPS"}
         </text>

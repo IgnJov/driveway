@@ -47,9 +47,12 @@ describe("MiniSpeedometer", () => {
     );
     expect(lostHtml).toContain(">--<");
     expect(lostHtml).not.toContain(">82<");
-    expect(lostHtml).toContain("opacity-50");
+    expect(lostHtml).toContain("opacity-90");
     expect(lostHtml).toContain("NO GPS");
-    expect(lostHtml).toContain("rotate(-120 60 62)");
+    expect(lostHtml).toContain("rotate(-120deg)");
+    expect(lostHtml).toContain("transform-origin:60px 62px");
+    expect(lostHtml).toContain("transform-box:view-box");
+    expect(lostHtml).not.toContain('transform="rotate(');
 
     const okHtml = renderToStaticMarkup(
       createElement(MiniSpeedometer, {

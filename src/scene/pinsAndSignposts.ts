@@ -128,8 +128,32 @@ export function createColoredRibbonMesh(
 }
 
 /**
+ * Returns the timestamp of the nearest ribbon vertex to `(x, z)`, or `null` if empty.
+ */
+export function findNearestRibbonTime(
+  pts: Array<{ x: number; z: number; tSec: number }>,
+  x: number,
+  z: number,
+): number | null {
+  if (pts.length === 0) return null;
+  let bestDistSq = Infinity;
+  let bestTime = pts[0].tSec;
+  for (let i = 0; i < pts.length; i += 1) {
+    const dx = pts[i].x - x;
+    const dz = pts[i].z - z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestTime = pts[i].tSec;
+    }
+  }
+  return bestTime;
+}
+
+/**
  * Glowing speed-colored 3D quad-strip route ribbon for the active trip.
- * Exposes `group.userData.updateProgress(tSec: number)` to dim upcoming segments.
+ * Exposes `group.userData.updateProgress(tSec: number)` to dim upcoming segments
+ * and `group.userData.findNearestTimeSec(x: number, z: number)` for click-to-seek.
  */
 export function buildActiveRouteRibbon(
   detail: TripDetail,
@@ -143,6 +167,7 @@ export function buildActiveRouteRibbon(
   );
   if (pts.length < 2) {
     group.userData.updateProgress = (_tSec: number) => {};
+    group.userData.findNearestTimeSec = (_x: number, _z: number) => null;
     return group;
   }
 
@@ -185,12 +210,17 @@ export function buildActiveRouteRibbon(
     0.25,
   );
   creamBorder.name = "active-route-cream-border";
+  creamBorder.userData.isRouteRibbon = true;
   (creamBorder.material as THREE.MeshBasicMaterial).opacity = 0.85;
   group.add(creamBorder);
 
   const topRibbon = createColoredRibbonMesh(ribbonPts, 3.2, 0.28);
   topRibbon.name = "active-route-top-ribbon";
+  topRibbon.userData.isRouteRibbon = true;
   group.add(topRibbon);
+
+  group.userData.findNearestTimeSec = (x: number, z: number) =>
+    findNearestRibbonTime(ribbonPts, x, z);
 
   const colorAttr = topRibbon.geometry.getAttribute(
     "color",

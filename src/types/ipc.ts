@@ -1,9 +1,24 @@
+export interface CatalogIncident {
+  id: string;
+  tripId: string;
+  tripIndex: number;
+  tripStartLocalIso: string;
+  kind: 'photo' | 'bump';
+  tSec: number;
+  label: string;
+  peakG: number | null;
+  speedKmh: number | null;
+  frontPhotoRelPath: string | null;
+  rearPhotoRelPath: string | null;
+}
+
 export interface DriveCatalog {
   dcimRoot: string;
   mediaBaseUrl: string;
   mediaToken: string;
   trips: TripSummary[];
   totalClips: number;
+  incidents?: CatalogIncident[];
 }
 
 export interface TripSummary {
@@ -17,6 +32,8 @@ export interface TripSummary {
   clipCount: number;
   hasGps: boolean;
   overviewPath: [number, number, number][]; // [lat, lon, speedKmh]
+  photoPinCount?: number;
+  bumpEventCount?: number;
 }
 
 export interface TripDetail {
@@ -106,8 +123,49 @@ export interface AppSettings {
   tiltShiftEnabled: boolean;
   bumpThresholdG: number;
   lastDcimRoot: string | null;
-  mapQuality: "full" | "lite";
+  mapQuality: "full" | "lite" | "2d";
   streamQuality: "1080p" | "source";
+}
+
+export type ExportClipChannel = 'front' | 'rear' | 'pip';
+
+export interface ExportClipRequest {
+  tripId: string;
+  startSec: number;
+  endSec: number;
+  outputPath: string;
+  channel: ExportClipChannel;
+}
+
+export interface ExportClipResult {
+  outputPath: string;
+  durationSec: number;
+  bytesWritten: number;
+}
+
+export interface ExportGpxResult {
+  outputPath: string;
+  pointCount: number;
+}
+
+export interface TripBookmark {
+  id: string;
+  tripKey: string;
+  tSec: number;
+  label: string;
+  createdAtIso: string;
+}
+
+export interface LibraryMetadata {
+  tripNames: Record<string, string>;
+  tripNotes: Record<string, string>;
+  bookmarks: TripBookmark[];
+}
+
+export interface ArchiveTripResult {
+  archiveDir: string;
+  filesCopied: number;
+  bytesCopied: number;
 }
 
 export interface TauriApi {
@@ -117,4 +175,19 @@ export interface TauriApi {
   getOsmCell(cellX: number, cellY: number): Promise<OsmCellData>;
   loadSettings(): Promise<AppSettings>;
   saveSettings(settings: AppSettings): Promise<void>;
+  exportClipRange(req: ExportClipRequest): Promise<ExportClipResult>;
+  exportTripGpx(tripId: string, outputPath: string): Promise<ExportGpxResult>;
+  loadLibraryMetadata(): Promise<LibraryMetadata>;
+  saveTripMetadata(
+    tripKey: string,
+    name: string | null,
+    note: string | null,
+  ): Promise<LibraryMetadata>;
+  addTripBookmark(
+    tripKey: string,
+    tSec: number,
+    label: string,
+  ): Promise<LibraryMetadata>;
+  deleteTripBookmark(bookmarkId: string): Promise<LibraryMetadata>;
+  archiveTripToFolder(tripId: string, destDir: string): Promise<ArchiveTripResult>;
 }

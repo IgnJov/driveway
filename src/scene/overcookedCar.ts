@@ -15,7 +15,7 @@ export interface OvercookedCarController {
   group: THREE.Group;
   setStyle: (style: CarStyle) => void;
   update: (
-    pose: CarPoseState,
+    pose: CarPoseState & { y?: number; inTunnel?: boolean },
     mood: LightingMood,
     dtSec: number,
     elapsedSec: number,
@@ -129,6 +129,7 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
   const wheels: THREE.Mesh[] = [];
   const frontWheelPivots: THREE.Group[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
+  const brakeGlowMeshes: THREE.Mesh[] = [];
   const headlightLensMats: THREE.MeshStandardMaterial[] = [];
   const headlightCones: THREE.Mesh[] = [];
   let activeStyle: CarStyle = normalizeCarStyle(initialStyle);
@@ -144,6 +145,14 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
     metalness: 0.3,
   });
   const rackMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.45, metalness: 0.4 });
+  const brakeGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xff2b2b,
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
   const coneMat = new THREE.MeshBasicMaterial({
     color: 0xfff1a8,
     transparent: true,
@@ -163,6 +172,7 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
     wheels.length = 0;
     frontWheelPivots.length = 0;
     brakeLightMats.length = 0;
+    brakeGlowMeshes.length = 0;
     headlightLensMats.length = 0;
     headlightCones.length = 0;
   }
@@ -302,6 +312,13 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       light.position.set(side * (width * 0.32), 0.92, length * 0.5 + 0.02);
       bodyPivot.add(light);
       brakeLightMats.push(brakeMat);
+
+      const glow = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.62), brakeGlowMat);
+      glow.name = "brake-glow";
+      glow.position.set(side * (width * 0.32), 0.92, length * 0.5 + 0.14);
+      glow.visible = false;
+      bodyPivot.add(glow);
+      brakeGlowMeshes.push(glow);
     }
 
     // Headlights & volumetric cones (-Z front)
@@ -361,10 +378,15 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
         buildVehicle(style);
       }
     },
-    update(pose: CarPoseState, mood: LightingMood, dtSec: number, elapsedSec: number) {
+    update(
+      pose: CarPoseState & { y?: number; inTunnel?: boolean },
+      mood: LightingMood,
+      dtSec: number,
+      elapsedSec: number,
+    ) {
       const dt = Math.min(Math.max(dtSec, 0.001), 0.1);
 
-      root.position.set(pose.x, 0, pose.z);
+      root.position.set(pose.x, pose.y ?? 0, pose.z);
       // Local vehicle faces -Z; positive headingRad rotates clockwise from North (east = +PI/2)
       root.rotation.y = -pose.headingRad;
 
@@ -390,14 +412,17 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       groundHalo.scale.set(haloPulse, 1, haloPulse);
       haloMat.opacity = 0.34 + (Math.sin(elapsedSec * 3.5) * 0.5 + 0.5) * 0.22;
 
-      // Brake lights
+      // Brake lights & additive rear glow flare
       for (const bm of brakeLightMats) {
-        bm.emissiveIntensity = pose.braking ? 2.8 : 0.12;
+        bm.emissiveIntensity = pose.braking ? 3.8 : 0.12;
+      }
+      for (const glow of brakeGlowMeshes) {
+        glow.visible = pose.braking;
       }
 
-      // Volumetric headlight cones & warm emissive lenses in sunset / night
-      const lightsOn = mood === "sunset" || mood === "night";
-      coneMat.opacity = mood === "night" ? 0.34 : 0.2;
+      // Volumetric headlight cones & warm emissive lenses in sunset / night / tunnel
+      const lightsOn = mood === "sunset" || mood === "night" || Boolean(pose.inTunnel);
+      coneMat.opacity = mood === "night" || pose.inTunnel ? 0.42 : 0.22;
       for (const lm of headlightLensMats) {
         lm.emissiveIntensity = lightsOn ? 2.4 : 0.75;
       }
@@ -471,6 +496,7 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       hubMat.dispose();
       glassMat.dispose();
       rackMat.dispose();
+      brakeGlowMat.dispose();
       coneMat.dispose();
     },
   };
