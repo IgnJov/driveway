@@ -68,6 +68,28 @@ export function getInitialStreamAnchor(
 }
 
 /**
+ * Finds the timestamp of the next valid GPS fix strictly after `currentTimeSec`.
+ */
+export function findNextValidGpsTime(
+  detail: TripDetail | null,
+  currentTimeSec: number,
+): number | null {
+  if (!detail) return null;
+  for (const s of detail.gpsSamples) {
+    if (
+      s.valid &&
+      Number.isFinite(s.lat) &&
+      Number.isFinite(s.lon) &&
+      !(s.lat === 0 && s.lon === 0) &&
+      s.tSec > currentTimeSec
+    ) {
+      return s.tSec;
+    }
+  }
+  return null;
+}
+
+/**
  * Snaps the ground plane anchor to a fixed grid step around the car so
  * textured terrain stays centered beneath the vehicle on long drives.
  */
@@ -135,10 +157,13 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [gpsLost, setGpsLost] = useState(false);
+  const [showGpsLostCard, setShowGpsLostCard] = useState(false);
   const [inflightCount, setInflightCount] = useState(0);
   const [hoveredPin, setHoveredPin] = useState<HoveredPinState | null>(null);
   const [showRearPolaroid, setShowRearPolaroid] = useState(false);
   const triggerCorridorStreamRef = useRef<((lat: number, lon: number) => void) | null>(null);
+  const hadValidGpsRef = useRef(false);
+  const gpsLostSinceRef = useRef<number | null>(null);
 
   // Keep latest props in refs so the rAF loop stays allocation-light without re-mounting WebGL
   const propsRef = useRef({
@@ -515,6 +540,20 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       } else if (detail && world.projector) {
         const pose = sampleCarTelemetry(detail, tSec, cfg.bumpThresholdG, world.projector);
         setGpsLost((prev) => (prev === !pose.hasGps ? prev : !pose.hasGps));
+        if (pose.hasGps) {
+          hadValidGpsRef.current = true;
+          gpsLostSinceRef.current = null;
+          setShowGpsLostCard((prev) => (prev ? false : prev));
+        } else if (!hadValidGpsRef.current) {
+          setShowGpsLostCard((prev) => (prev ? prev : true));
+        } else {
+          if (gpsLostSinceRef.current === null) {
+            gpsLostSinceRef.current = nowMs;
+          }
+          if (nowMs - gpsLostSinceRef.current > 3000) {
+            setShowGpsLostCard((prev) => (prev ? prev : true));
+          }
+        }
         world.car.update(pose, mood, dtSec, elapsedSec);
 
         // Keep textured ground plane anchored under the car on long drives
@@ -667,6 +706,9 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     world.signpostNames.clear();
     setOfflineMode(false);
     setHoveredPin(null);
+    hadValidGpsRef.current = false;
+    gpsLostSinceRef.current = null;
+    setShowGpsLostCard(false);
 
     if (world.activeRibbonGroup) {
       disposeObject3D(world.activeRibbonGroup);
@@ -829,6 +871,35 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           Click a stage flag to dive into that trip
         </div>
       )}
+
+      {/* Soft-blur GPS Lost overlay (immediate on initial no-fix or >3s mid-trip loss) */}
+      {showGpsLostCard && settings.cameraMode !== "overview" && tripDetail && (() => {
+        const nextFixSec = findNextValidGpsTime(tripDetail, currentTimeSec);
+        return (
+          <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px]">
+            <div className="pointer-events-auto flex max-w-[240px] flex-col items-center gap-2 rounded-2xl border border-white/15 bg-slate-900/85 px-4 py-3.5 text-center shadow-2xl">
+              <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-500 border-t-amber-400" />
+              <div className="text-xs font-semibold text-amber-200">
+                Acquiring GPS Signal...
+              </div>
+              <p className="text-[11px] leading-snug text-slate-300">
+                {nextFixSec !== null
+                  ? "No valid fix at this timestamp yet."
+                  : "No further GPS fixes in this trip."}
+              </p>
+              {nextFixSec !== null && (
+                <button
+                  type="button"
+                  onClick={() => onSeek(nextFixSec)}
+                  className="mt-0.5 rounded-full bg-amber-400 px-3 py-1 text-[11px] font-bold text-slate-950 shadow transition hover:bg-amber-300"
+                >
+                  Jump to next GPS fix
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Polaroid EventPin hover preview */}
       {hoveredPin && activePolaroidUrl && settings.cameraMode !== "overview" && (

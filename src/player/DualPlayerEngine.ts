@@ -60,6 +60,9 @@ export interface PlayerState {
   rearStreamStartSec: number;
   preloadedClipIndex: number | null;
   errorMessage: string | null;
+  frontBuffering: boolean;
+  rearBuffering: boolean;
+  hasRearClip: boolean;
 }
 
 type StateListener = (state: PlayerState) => void;
@@ -111,6 +114,8 @@ export class DualPlayerEngine {
   private mediaDisconnected = false;
   private errorMessage: string | null = null;
   private swapping = false;
+  private frontBuffering = false;
+  private rearBuffering = false;
 
   constructor(slots: DualPlayerSlots) {
     this.slots = slots;
@@ -148,18 +153,64 @@ export class DualPlayerEngine {
         ? `Video stream failed (${detailMsg}). Check SD card and FFmpeg.`
         : 'SD card disconnected or video stream failed.';
       this.playing = false;
+      this.frontBuffering = false;
+      this.rearBuffering = false;
       this.pauseAll();
       this.emit();
+    };
+    const onWaiting = () => {
+      if (channel === 'front' && slot === this.frontActiveSlot && video.src) {
+        if (!this.frontBuffering) {
+          this.frontBuffering = true;
+          this.emit();
+        }
+      } else if (
+        channel === 'rear' &&
+        slot === this.rearActiveSlot &&
+        this.rearEnabled &&
+        !this.rearPausedForSpeed &&
+        video.src
+      ) {
+        if (!this.rearBuffering) {
+          this.rearBuffering = true;
+          this.emit();
+        }
+      }
+    };
+    const onReady = () => {
+      if (channel === 'front' && slot === this.frontActiveSlot) {
+        if (this.frontBuffering) {
+          this.frontBuffering = false;
+          this.emit();
+        }
+      } else if (channel === 'rear' && slot === this.rearActiveSlot) {
+        if (this.rearBuffering) {
+          this.rearBuffering = false;
+          this.emit();
+        }
+      }
     };
 
     video.addEventListener('ended', onEnded);
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('error', onError);
+    video.addEventListener('loadstart', onWaiting);
+    video.addEventListener('waiting', onWaiting);
+    video.addEventListener('stalled', onWaiting);
+    video.addEventListener('loadeddata', onReady);
+    video.addEventListener('canplay', onReady);
+    video.addEventListener('playing', onReady);
 
     this.cleanups.push(() => {
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('error', onError);
+      video.removeEventListener('loadstart', onWaiting);
+      video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('stalled', onWaiting);
+      video.removeEventListener('loadeddata', onReady);
+      video.removeEventListener('canplay', onReady);
+      video.removeEventListener('playing', onReady);
     });
   }
 
@@ -276,6 +327,9 @@ export class DualPlayerEngine {
       rearStreamStartSec: this.rearStreamStartSec,
       preloadedClipIndex: this.preloadedClipIndex,
       errorMessage: this.errorMessage,
+      frontBuffering: this.frontBuffering,
+      rearBuffering: this.rearBuffering,
+      hasRearClip: Boolean(clip?.rearRelPath),
     };
   }
 
@@ -324,8 +378,12 @@ export class DualPlayerEngine {
       this.rearStreamStartSec = resolved.localTimeSec;
 
       this.loadStream(this.getActiveFront(), resolved.clip.frontRelPath, resolved.localTimeSec);
+      this.frontBuffering = true;
       if (this.canRearPlay(resolved.clip)) {
         this.loadStream(this.getActiveRear(), resolved.clip.rearRelPath, resolved.localTimeSec);
+        this.rearBuffering = true;
+      } else {
+        this.rearBuffering = false;
       }
     }
 
@@ -378,11 +436,14 @@ export class DualPlayerEngine {
 
     const front = this.getActiveFront();
     this.loadStream(front, resolved.clip.frontRelPath, resolved.localTimeSec);
+    this.frontBuffering = true;
 
     const rear = this.getActiveRear();
     if (this.canRearPlay(resolved.clip)) {
       this.loadStream(rear, resolved.clip.rearRelPath, resolved.localTimeSec);
+      this.rearBuffering = true;
     } else {
+      this.rearBuffering = false;
       rear.pause();
     }
 
@@ -553,8 +614,8 @@ export class DualPlayerEngine {
           this.loadStream(newRear, nextClip.rearRelPath, 0);
         }
       } else {
-        newRear.pause();
-        newRear.src = '';
+        this.clearVideoElement(newRear);
+        this.rearBuffering = false;
       }
 
       this.preloadedClipIndex = null;

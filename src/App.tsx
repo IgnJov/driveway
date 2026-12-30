@@ -56,6 +56,9 @@ const INITIAL_PLAYER_STATE: PlayerState = {
   rearStreamStartSec: 0,
   preloadedClipIndex: null,
   errorMessage: null,
+  frontBuffering: false,
+  rearBuffering: false,
+  hasRearClip: false,
 };
 
 const LAYOUT_ORDER: LayoutMode[] = ['footage', 'cinema', 'map'];

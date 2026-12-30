@@ -151,7 +151,44 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             </span>
           </div>
         )}
+        {!playerState.hasRearClip && pipVisible && frontIsHero && !playerState.mediaDisconnected && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950/90 text-zinc-400">
+            <span className="text-[10px] font-semibold uppercase tracking-wide">
+              No Rear Clip
+            </span>
+          </div>
+        )}
+        {playerState.hasRearClip &&
+          playerState.rearBuffering &&
+          !playerState.rearPausedForSpeed &&
+          pipVisible &&
+          frontIsHero &&
+          !playerState.mediaDisconnected && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-zinc-950/65 backdrop-blur-[1px]">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-500 border-t-amber-400" />
+              <span className="text-[10px] font-medium text-zinc-200">
+                Buffering Rear...
+              </span>
+            </div>
+          )}
       </div>
+
+      {/* Main footage subtle buffering overlay (keeps last frame visible underneath) */}
+      {(playerState.swapped
+        ? playerState.hasRearClip && playerState.rearBuffering
+        : playerState.frontBuffering) &&
+        playerState.clipCount > 0 &&
+        !playerState.mediaDisconnected && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-zinc-950/30">
+            <div className="flex items-center gap-2.5 rounded-full border border-white/15 bg-zinc-950/80 px-3.5 py-1.5 shadow-xl backdrop-blur-sm">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-zinc-500 border-t-amber-400" />
+              <span className="text-xs font-medium text-zinc-100">
+                Buffering {playerState.swapped ? 'Rear' : 'Front'} stream · Clip{' '}
+                {playerState.activeClipIndex + 1} / {playerState.clipCount}
+              </span>
+            </div>
+          </div>
+        )}
 
       {/* Top-left active clip badge & speed/rear badges */}
       <div className="pointer-events-none absolute left-3 top-3 z-30 flex flex-wrap items-center gap-1.5">

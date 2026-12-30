@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { TripDetail } from "../types/ipc";
-import { getInitialStreamAnchor, snapGroundAnchor } from "./OvercookedViewport";
+import {
+  findNextValidGpsTime,
+  getInitialStreamAnchor,
+  snapGroundAnchor,
+} from "./OvercookedViewport";
 
 function makeTripDetail(overrides: Partial<TripDetail> = {}): TripDetail {
   return {
@@ -57,5 +61,19 @@ describe("OvercookedViewport helpers", () => {
     expect(snapGroundAnchor(2450, -1830, 80)).toEqual({ x: 2480, z: -1840 });
     expect(snapGroundAnchor(0, 0)).toEqual({ x: 0, z: 0 });
     expect(snapGroundAnchor(41, -39, 80)).toEqual({ x: 80, z: 0 });
+  });
+
+  it("test_find_next_valid_gps_time", () => {
+    const detail = makeTripDetail({
+      gpsSamples: [
+        { tSec: 0, lat: 0, lon: 0, speedKmh: 0, headingDeg: 0, valid: false },
+        { tSec: 15, lat: -6.13, lon: 106.69, speedKmh: 10, headingDeg: 90, valid: true },
+        { tSec: 40, lat: -6.131, lon: 106.691, speedKmh: 20, headingDeg: 90, valid: true },
+      ],
+    });
+    expect(findNextValidGpsTime(detail, 0)).toBe(15);
+    expect(findNextValidGpsTime(detail, 15)).toBe(40);
+    expect(findNextValidGpsTime(detail, 45)).toBeNull();
+    expect(findNextValidGpsTime(null, 0)).toBeNull();
   });
 });
