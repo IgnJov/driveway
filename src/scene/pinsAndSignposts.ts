@@ -50,8 +50,86 @@ function createTextBadgeSprite(
   return sprite;
 }
 
+export interface ColoredRibbonPoint {
+  x: number;
+  z: number;
+  colorHex: number;
+}
+
 /**
- * Glowing speed-colored route ribbon for the active trip.
+ * Shared 3D quad-strip ribbon helper (avoids Windows WebGL2 1px LineSegments limit).
+ */
+export function createColoredRibbonMesh(
+  pts: ColoredRibbonPoint[],
+  widthM: number,
+  y: number,
+): THREE.Mesh {
+  const mat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+  });
+
+  if (pts.length < 2) {
+    return new THREE.Mesh(new THREE.BufferGeometry(), mat);
+  }
+
+  const halfW = widthM * 0.5;
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const color = new THREE.Color();
+  let lastNx = 1;
+  let lastNz = 0;
+
+  for (let i = 0; i < pts.length; i += 1) {
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz);
+
+    let nx = lastNx;
+    let nz = lastNz;
+    if (len > 1e-6) {
+      nx = -dz / len;
+      nz = dx / len;
+      lastNx = nx;
+      lastNz = nz;
+    }
+
+    const p = pts[i];
+    positions.push(
+      p.x + nx * halfW,
+      y,
+      p.z + nz * halfW,
+      p.x - nx * halfW,
+      y,
+      p.z - nz * halfW,
+    );
+
+    color.setHex(p.colorHex);
+    colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+
+    if (i < pts.length - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+
+  return new THREE.Mesh(geom, mat);
+}
+
+/**
+ * Glowing speed-colored 3D quad-strip route ribbon for the active trip.
+ * Exposes `group.userData.updateProgress(tSec: number)` to dim upcoming segments.
  */
 export function buildActiveRouteRibbon(
   detail: TripDetail,
@@ -63,35 +141,89 @@ export function buildActiveRouteRibbon(
   const pts = detail.gpsSamples.filter(
     (s) => s.valid && !(s.lat === 0 && s.lon === 0),
   );
-  if (pts.length < 2) return group;
-
-  const stride = pts.length > 1200 ? Math.ceil(pts.length / 1200) : 1;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const color = new THREE.Color();
-
-  for (let i = 0; i < pts.length - stride; i += stride) {
-    const a = pts[i];
-    const b = pts[Math.min(pts.length - 1, i + stride)];
-    const pa = projector.latLonToMeters(a.lat, a.lon);
-    const pb = projector.latLonToMeters(b.lat, b.lon);
-
-    positions.push(pa.x, 0.32, pa.z, pb.x, 0.32, pb.z);
-    color.setHex(speedToRibbonColor((a.speedKmh + b.speedKmh) * 0.5));
-    colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+  if (pts.length < 2) {
+    group.userData.updateProgress = (_tSec: number) => {};
+    return group;
   }
 
-  const geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const stride = pts.length > 1200 ? Math.ceil(pts.length / 1200) : 1;
+  const ribbonPts: Array<ColoredRibbonPoint & { tSec: number }> = [];
 
-  const mat = new THREE.LineBasicMaterial({
-    vertexColors: true,
-    linewidth: 2,
-    transparent: true,
-    opacity: 0.92,
-  });
-  group.add(new THREE.LineSegments(geom, mat));
+  for (let i = 0; i < pts.length; i += stride) {
+    const s = pts[i];
+    const p = projector.latLonToMeters(s.lat, s.lon);
+    ribbonPts.push({
+      x: p.x,
+      z: p.z,
+      colorHex: speedToRibbonColor(s.speedKmh),
+      tSec: s.tSec,
+    });
+  }
+  const lastSample = pts[pts.length - 1];
+  if (ribbonPts[ribbonPts.length - 1].tSec !== lastSample.tSec) {
+    const p = projector.latLonToMeters(lastSample.lat, lastSample.lon);
+    ribbonPts.push({
+      x: p.x,
+      z: p.z,
+      colorHex: speedToRibbonColor(lastSample.speedKmh),
+      tSec: lastSample.tSec,
+    });
+  }
+
+  const darkBorder = createColoredRibbonMesh(
+    ribbonPts.map((p) => ({ x: p.x, z: p.z, colorHex: 0x1f2430 })),
+    4.6,
+    0.22,
+  );
+  darkBorder.name = "active-route-dark-border";
+  (darkBorder.material as THREE.MeshBasicMaterial).opacity = 0.72;
+  group.add(darkBorder);
+
+  const creamBorder = createColoredRibbonMesh(
+    ribbonPts.map((p) => ({ x: p.x, z: p.z, colorHex: 0xfaf0dc })),
+    4.0,
+    0.25,
+  );
+  creamBorder.name = "active-route-cream-border";
+  (creamBorder.material as THREE.MeshBasicMaterial).opacity = 0.85;
+  group.add(creamBorder);
+
+  const topRibbon = createColoredRibbonMesh(ribbonPts, 3.2, 0.28);
+  topRibbon.name = "active-route-top-ribbon";
+  group.add(topRibbon);
+
+  const colorAttr = topRibbon.geometry.getAttribute(
+    "color",
+  ) as THREE.BufferAttribute;
+  const baseColors = new Float32Array(colorAttr.array as Float32Array);
+  let lastSplitIdx = -2;
+
+  group.userData.updateProgress = (tSec: number) => {
+    let splitIdx = -1;
+    for (let i = 0; i < ribbonPts.length; i += 1) {
+      if (ribbonPts[i].tSec <= tSec) {
+        splitIdx = i;
+      } else {
+        break;
+      }
+    }
+    if (splitIdx === lastSplitIdx) return;
+    lastSplitIdx = splitIdx;
+
+    const arr = colorAttr.array as Float32Array;
+    for (let i = 0; i < ribbonPts.length; i += 1) {
+      const dim = i <= splitIdx ? 1.0 : 0.52;
+      const offset = i * 6;
+      arr[offset] = baseColors[offset] * dim;
+      arr[offset + 1] = baseColors[offset + 1] * dim;
+      arr[offset + 2] = baseColors[offset + 2] * dim;
+      arr[offset + 3] = baseColors[offset + 3] * dim;
+      arr[offset + 4] = baseColors[offset + 4] * dim;
+      arr[offset + 5] = baseColors[offset + 5] * dim;
+    }
+    colorAttr.needsUpdate = true;
+  };
+
   return group;
 }
 
@@ -247,25 +379,18 @@ export function buildWorldOverviewBoard(
   projectedTrips.forEach(({ trip, pts }, idx) => {
     const isActive = trip.id === activeTripId;
     if (pts.length >= 2) {
-      const positions: number[] = [];
-      const colors: number[] = [];
-      const c = new THREE.Color();
-      for (let i = 0; i < pts.length - 1; i += 1) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        positions.push(a.x * scale, isActive ? 1.8 : 1.0, a.z * scale);
-        positions.push(b.x * scale, isActive ? 1.8 : 1.0, b.z * scale);
-        c.setHex(isActive ? 0xffe047 : speedToRibbonColor((a.speed + b.speed) * 0.5));
-        colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
-      }
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-      geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-      const line = new THREE.LineSegments(
-        geom,
-        new THREE.LineBasicMaterial({ vertexColors: true }),
+      const ribbonPts: ColoredRibbonPoint[] = pts.map((p) => ({
+        x: p.x * scale,
+        z: p.z * scale,
+        colorHex: isActive ? 0xffe047 : speedToRibbonColor(p.speed),
+      }));
+      const ribbon = createColoredRibbonMesh(
+        ribbonPts,
+        2.6,
+        isActive ? 1.8 : 1.0,
       );
-      group.add(line);
+      ribbon.name = "overview-route-ribbon";
+      group.add(ribbon);
     }
 
     // Numbered Overcooked stage flag
