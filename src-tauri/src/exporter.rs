@@ -373,6 +373,13 @@ fn build_pip_args(slices: &[ClipSlice], include_audio: bool, output_path: &Path)
     args
 }
 
+fn is_missing_audio_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("matches no streams")
+        || lower.contains("stream specifier")
+        || lower.contains("does not contain any stream")
+}
+
 pub fn export_clip_range_blocking(
     dcim_root: &Path,
     trip: &TripDetail,
@@ -412,16 +419,24 @@ pub fn export_clip_range_blocking(
         }
         "front" => {
             let args = build_concat_args(&slices, false, true, &output_path);
-            if run_ffmpeg(&args).is_err() {
-                let fallback = build_concat_args(&slices, false, false, &output_path);
-                run_ffmpeg(&fallback)?;
+            if let Err(err) = run_ffmpeg(&args) {
+                if is_missing_audio_error(&err) {
+                    let fallback = build_concat_args(&slices, false, false, &output_path);
+                    run_ffmpeg(&fallback)?;
+                } else {
+                    return Err(err);
+                }
             }
         }
         "pip" => {
             let args = build_pip_args(&slices, true, &output_path);
-            if run_ffmpeg(&args).is_err() {
-                let fallback = build_pip_args(&slices, false, &output_path);
-                run_ffmpeg(&fallback)?;
+            if let Err(err) = run_ffmpeg(&args) {
+                if is_missing_audio_error(&err) {
+                    let fallback = build_pip_args(&slices, false, &output_path);
+                    run_ffmpeg(&fallback)?;
+                } else {
+                    return Err(err);
+                }
             }
         }
         _ => unreachable!(),
@@ -572,5 +587,13 @@ mod tests {
         assert!(xml.contains("lat=\"-6.200000\" lon=\"106.800000\""));
         assert!(xml.contains("lat=\"-6.220000\" lon=\"106.820000\""));
         assert!(!xml.contains("lat=\"0.000000\""));
+    }
+
+    #[test]
+    fn test_is_missing_audio_error_matches_only_stream_errors() {
+        assert!(is_missing_audio_error("Stream specifier ':a' in filtergraph matches no streams."));
+        assert!(is_missing_audio_error("Output file #0 does not contain any stream"));
+        assert!(!is_missing_audio_error("No space left on device"));
+        assert!(!is_missing_audio_error("Invalid data found when processing input"));
     }
 }

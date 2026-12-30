@@ -28,7 +28,7 @@ pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> 
     let json = serde_json::to_string_pretty(&normalized)
         .map_err(|e| format!("failed to serialize settings: {e}"))?;
 
-    let tmp_path = path.with_extension("json.tmp");
+    let tmp_path = path.with_file_name(format!("settings.{}.json.tmp", uuid::Uuid::new_v4()));
     std::fs::write(&tmp_path, json.as_bytes())
         .map_err(|e| format!("failed to write temp settings file: {e}"))?;
 

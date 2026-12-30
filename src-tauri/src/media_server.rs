@@ -1,7 +1,7 @@
 use axum::{
     body::Body,
     extract::{Path as AxumPath, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -15,9 +15,18 @@ use std::sync::{Arc, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, ReadBuf};
 use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::io::ReaderStream;
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
+
+const ALLOWED_ORIGINS: &[&str] = &[
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+];
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -288,6 +297,7 @@ pub fn detect_hwaccel_decode() -> Option<&'static [&'static str]> {
 struct ChildStdoutReader {
     stdout: ChildStdout,
     _child: Child,
+    _permit: OwnedSemaphorePermit,
 }
 
 impl AsyncRead for ChildStdoutReader {
@@ -306,6 +316,7 @@ struct MediaServerState {
     dcim_root: Arc<RwLock<Option<PathBuf>>>,
     encoder: VideoEncoder,
     hwaccel_args: Option<&'static [&'static str]>,
+    stream_semaphore: Arc<Semaphore>,
 }
 
 #[derive(Clone)]
@@ -454,9 +465,15 @@ async fn serve_media(
     AxumPath((token, rel_path)): AxumPath<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let path = match resolve_safe_path(&state, &token, &rel_path) {
-        Ok(p) => p,
-        Err(resp) => return resp,
+    let state_for_check = state.clone();
+    let path = match tokio::task::spawn_blocking(move || {
+        resolve_safe_path(&state_for_check, &token, &rel_path)
+    })
+    .await
+    {
+        Ok(Ok(p)) => p,
+        Ok(Err(resp)) => return resp,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "path check failed").into_response(),
     };
 
     let Ok(mut file) = tokio::fs::File::open(&path).await else {
@@ -472,10 +489,7 @@ async fn serve_media(
         let Some((start, end)) = parse_range_header(range_hdr, file_size) else {
             return (
                 StatusCode::RANGE_NOT_SATISFIABLE,
-                [
-                    (header::CONTENT_RANGE, format!("bytes */{file_size}")),
-                    (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
-                ],
+                [(header::CONTENT_RANGE, format!("bytes */{file_size}"))],
                 "Range not satisfiable",
             )
                 .into_response();
@@ -495,7 +509,6 @@ async fn serve_media(
                     format!("bytes {start}-{end}/{file_size}"),
                 ),
                 (header::CONTENT_LENGTH, len.to_string()),
-                (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
             ],
             body,
         )
@@ -509,7 +522,6 @@ async fn serve_media(
             (header::CONTENT_TYPE, content_type.to_string()),
             (header::ACCEPT_RANGES, "bytes".to_string()),
             (header::CONTENT_LENGTH, file_size.to_string()),
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
         ],
         body,
     )
@@ -532,9 +544,19 @@ async fn serve_stream(
     AxumPath((token, rel_path)): AxumPath<(String, String)>,
     Query(query): Query<StreamQuery>,
 ) -> Response {
-    let path = match resolve_safe_path(&state, &token, &rel_path) {
-        Ok(p) => p,
-        Err(resp) => return resp,
+    let state_for_check = state.clone();
+    let path = match tokio::task::spawn_blocking(move || {
+        resolve_safe_path(&state_for_check, &token, &rel_path)
+    })
+    .await
+    {
+        Ok(Ok(p)) => p,
+        Ok(Err(resp)) => return resp,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "path check failed").into_response(),
+    };
+
+    let Ok(permit) = state.stream_semaphore.clone().acquire_owned().await else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Stream limiter closed").into_response();
     };
 
     let start_sec = query
@@ -626,6 +648,7 @@ async fn serve_stream(
     let reader = ChildStdoutReader {
         stdout,
         _child: child,
+        _permit: permit,
     };
     let body = Body::from_stream(ReaderStream::with_capacity(reader, 64 * 1024));
 
@@ -634,7 +657,6 @@ async fn serve_stream(
         [
             (header::CONTENT_TYPE, "video/mp4".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
-            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
         ],
         body,
     )
@@ -665,12 +687,27 @@ pub async fn start_media_server(initial_root: Option<PathBuf>) -> Result<MediaSe
         dcim_root: dcim_root.clone(),
         encoder,
         hwaccel_args,
+        stream_semaphore: Arc::new(Semaphore::new(4)),
     };
+
+    let allowed_origins: Vec<HeaderValue> = ALLOWED_ORIGINS
+        .iter()
+        .filter_map(|o| HeaderValue::from_str(o).ok())
+        .collect();
+    let cors = CorsLayer::new()
+        .allow_origin(allowed_origins)
+        .allow_methods([Method::GET, Method::HEAD, Method::OPTIONS])
+        .allow_headers([header::RANGE, header::CONTENT_TYPE])
+        .expose_headers([
+            header::CONTENT_RANGE,
+            header::ACCEPT_RANGES,
+            header::CONTENT_LENGTH,
+        ]);
 
     let app = Router::new()
         .route("/:token/media/*rel_path", get(serve_media))
         .route("/:token/stream/*rel_path", get(serve_stream))
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .with_state(state);
 
     tokio::spawn(async move {
@@ -870,5 +907,38 @@ mod tests {
             build_seek_args(28.5),
             (Some("26.500".to_string()), Some("2.000".to_string()))
         );
+    }
+
+    #[tokio::test]
+    async fn test_media_server_cors_allows_only_tauri_origins() {
+        let root = temp_dcim_dir();
+        std::fs::write(root.join("ok.jpg"), b"img").unwrap();
+        let handle = start_media_server(Some(root.clone())).await.unwrap();
+        let client = reqwest::Client::new();
+        let url = format!("{}/{}/media/ok.jpg", handle.base_url, handle.token);
+
+        let allowed = client
+            .get(&url)
+            .header("Origin", "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            allowed
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("http://tauri.localhost")
+        );
+
+        let blocked = client
+            .get(&url)
+            .header("Origin", "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert!(blocked.headers().get("access-control-allow-origin").is_none());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

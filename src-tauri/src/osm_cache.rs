@@ -84,7 +84,7 @@ impl OsmCacheService {
             cache_dir,
             overpass_urls: urls,
             client,
-            semaphore: Arc::new(Semaphore::new(2)),
+            semaphore: Arc::new(Semaphore::new(1)),
             next_mirror: AtomicUsize::new(0),
         }
     }
@@ -114,9 +114,12 @@ impl OsmCacheService {
             return;
         };
         let target = self.cell_path(data.cell_x, data.cell_y);
-        let tmp = self
-            .cache_dir
-            .join(format!("cell_v2_{}_{}.json.tmp", data.cell_x, data.cell_y));
+        let tmp = self.cache_dir.join(format!(
+            "cell_v2_{}_{}.{}.json.tmp",
+            data.cell_x,
+            data.cell_y,
+            uuid::Uuid::new_v4()
+        ));
         if std::fs::write(&tmp, json.as_bytes()).is_ok() {
             if std::fs::rename(&tmp, &target).is_err() {
                 let _ = std::fs::remove_file(&tmp);

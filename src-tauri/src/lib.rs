@@ -24,6 +24,7 @@ pub struct AppState {
     pub osm_cache: Arc<OsmCacheService>,
     pub trips_cache: RwLock<HashMap<String, TripDetail>>,
     pub settings_path: PathBuf,
+    pub settings_lock: Mutex<()>,
     pub library_path: PathBuf,
     pub library_lock: Mutex<()>,
 }
@@ -84,6 +85,7 @@ async fn get_osm_cell(
 
 #[tauri::command]
 fn load_settings(state: tauri::State<'_, AppState>) -> AppSettings {
+    let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
     settings::load_settings(&state.settings_path)
 }
 
@@ -92,6 +94,7 @@ fn save_settings(
     settings: AppSettings,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+    let _guard = state.settings_lock.lock().unwrap_or_else(|e| e.into_inner());
     settings::save_settings(&state.settings_path, &settings)
 }
 
@@ -230,6 +233,7 @@ pub fn run() {
         osm_cache,
         trips_cache: RwLock::new(HashMap::new()),
         settings_path,
+        settings_lock: Mutex::new(()),
         library_path,
         library_lock: Mutex::new(()),
     };

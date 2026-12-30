@@ -23,14 +23,17 @@ fn parse_utc_hhmmss(field: &str) -> Option<f64> {
     Some(hh * 3600.0 + mm * 60.0 + ss)
 }
 
-fn parse_nmea_coord(value: &str, hemi: &str, deg_digits: usize) -> Option<f64> {
+fn parse_nmea_coord(value: &str, hemi: &str, deg_digits: usize, max_deg: f64) -> Option<f64> {
     if value.len() <= deg_digits {
         return None;
     }
     let deg: f64 = value.get(0..deg_digits)?.parse().ok()?;
     let min: f64 = value.get(deg_digits..)?.parse().ok()?;
+    if !deg.is_finite() || !min.is_finite() || deg < 0.0 || min < 0.0 || min >= 60.0 {
+        return None;
+    }
     let mut dec = deg + min / 60.0;
-    if !dec.is_finite() {
+    if !dec.is_finite() || dec.abs() > max_deg {
         return None;
     }
     match hemi {
@@ -42,6 +45,7 @@ fn parse_nmea_coord(value: &str, hemi: &str, deg_digits: usize) -> Option<f64> {
 }
 
 fn strip_checksum(s: &str) -> &str {
+    // Note: DDPAI Mola N3 Pro firmware emits non-standard $GPRMC XOR checksums, so we strip without rejecting.
     s.split('*').next().unwrap_or(s)
 }
 
@@ -134,8 +138,8 @@ pub fn parse_gpx_bytes(bytes: &[u8]) -> ParsedGpx {
 
             let status = fields[2].trim();
             if status == "A" {
-                let lat = parse_nmea_coord(fields[3].trim(), fields[4].trim(), 2);
-                let lon = parse_nmea_coord(fields[5].trim(), fields[6].trim(), 3);
+                let lat = parse_nmea_coord(fields[3].trim(), fields[4].trim(), 2, 90.0);
+                let lon = parse_nmea_coord(fields[5].trim(), fields[6].trim(), 3, 180.0);
                 if let (Some(lat), Some(lon)) = (lat, lon) {
                     // Never emit valid == true at (0, 0)
                     if lat.abs() > 1e-6 || lon.abs() > 1e-6 {
@@ -269,5 +273,14 @@ mod tests {
         assert!(!parsed.gps[2].valid);
         assert!((parsed.gps[2].lat - last_lat).abs() < 1e-9);
         assert!((parsed.gps[2].lon - last_lon).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_parse_nmea_coord_rejects_out_of_range_values() {
+        assert!(parse_nmea_coord("9100.0000", "N", 2, 90.0).is_none());
+        assert!(parse_nmea_coord("18100.0000", "E", 3, 180.0).is_none());
+        assert!(parse_nmea_coord("0660.0000", "S", 2, 90.0).is_none());
+        assert!(parse_nmea_coord("0608.92298", "S", 2, 90.0).is_some());
+        assert!(parse_nmea_coord("10641.57486", "E", 3, 180.0).is_some());
     }
 }
