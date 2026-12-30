@@ -61,6 +61,7 @@ const INITIAL_PLAYER_STATE: PlayerState = {
   frontBuffering: false,
   rearBuffering: false,
   hasRearClip: false,
+  streamQuality: '1080p',
 };
 
 const LAYOUT_ORDER: LayoutMode[] = ['footage', 'cinema', 'map'];
@@ -177,6 +178,13 @@ export default function App() {
     engine.setRearEnabled(settings.pipPos !== 'off');
   }, [settings.pipPos]);
 
+  // Keep active hero stream quality in sync with streamQuality setting
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.setStreamQuality(settings.streamQuality);
+  }, [settings.streamQuality]);
+
   // Load a specific trip into state + DualPlayerEngine
   const selectTrip = useCallback(
     async (tripId: string, overrideCatalog?: DriveCatalog) => {
@@ -188,6 +196,7 @@ export default function App() {
         setTripsDrawerOpen(false);
         const engine = engineRef.current;
         if (engine) {
+          engine.setStreamQuality(settingsRef.current.streamQuality);
           engine.loadTrip(detail, cat.mediaBaseUrl, cat.mediaToken);
           engine.setRearEnabled(settingsRef.current.pipPos !== 'off');
         } else {
@@ -310,6 +319,7 @@ export default function App() {
     engine.subscribe((state) => {
       setPlayerState(state);
     });
+    engine.setStreamQuality(settingsRef.current.streamQuality);
     engine.setRearEnabled(settingsRef.current.pipPos !== 'off');
 
     const pending = pendingTripLoadRef.current;
@@ -413,6 +423,13 @@ export default function App() {
   const handleLightingMoodChange = useCallback(
     (lightingMood: AppSettings['lightingMood']) => {
       updateSettings({ lightingMood });
+    },
+    [updateSettings],
+  );
+
+  const handleMapQualityChange = useCallback(
+    (mapQuality: AppSettings['mapQuality']) => {
+      updateSettings({ mapQuality });
     },
     [updateSettings],
   );
@@ -632,6 +649,7 @@ export default function App() {
             }}
             onCameraModeChange={handleSetCameraMode}
             onLightingMoodChange={handleLightingMoodChange}
+            onMapQualityChange={handleMapQualityChange}
           />
         </div>
 
