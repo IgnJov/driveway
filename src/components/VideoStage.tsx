@@ -193,13 +193,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
       {/* Top-left active clip badge & speed/rear badges */}
       <div className="pointer-events-none absolute left-3 top-3 z-30 flex flex-wrap items-center gap-1.5">
         {playerState.clipCount > 0 && (
-          <span className="rounded-md border border-white/10 bg-zinc-950/75 px-2 py-1 text-[11px] font-semibold text-zinc-100 backdrop-blur">
+          <span className="rounded-lg border border-white/10 bg-zinc-950/75 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-zinc-100 backdrop-blur">
             {playerState.swapped ? 'REAR' : 'FRONT'} · Clip {playerState.activeClipIndex + 1} /{' '}
             {playerState.clipCount}
           </span>
         )}
         {playerState.rearPausedForSpeed && (
-          <span className="rounded-md border border-amber-400/40 bg-amber-950/80 px-2 py-1 text-[11px] font-semibold text-amber-200 backdrop-blur">
+          <span className="rounded-lg border border-amber-400/40 bg-amber-950/80 px-2.5 py-1 text-[11px] font-semibold text-amber-200 backdrop-blur">
             Rear paused at 4x+ · Muted
           </span>
         )}
@@ -210,7 +210,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         <button
           type="button"
           onClick={onSwapChannels}
-          className="absolute bottom-3 right-3 z-30 rounded-md border border-zinc-600/80 bg-zinc-950/80 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 shadow backdrop-blur transition hover:border-amber-400/70 hover:bg-zinc-900"
+          className="absolute bottom-3 right-3 z-30 rounded-lg border border-zinc-600/80 bg-zinc-950/80 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 shadow backdrop-blur transition hover:border-amber-400/70 hover:bg-zinc-900"
           title="Swap Front / Rear view (S)"
         >
           Swap F/R
@@ -219,17 +219,17 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
       {/* Live telemetry HUD pill (bottom-left) */}
       {telemetry && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-30 flex items-center gap-2 rounded-full border border-white/10 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur">
+        <div className="pointer-events-none absolute bottom-3 left-3 z-30 flex items-center gap-2 rounded-lg border border-white/10 bg-zinc-950/80 px-3 py-1 text-xs font-medium text-zinc-100 shadow-lg backdrop-blur">
           {telemetry.hasGps ? (
             <>
-              <span className="font-mono text-sm font-bold text-amber-300">
+              <span className="font-mono text-sm font-bold tabular-nums text-amber-300">
                 {Math.round(telemetry.speedKmh)}
               </span>
               <span className="text-[10px] uppercase tracking-wider text-zinc-400">
                 km/h
               </span>
               {typeof telemetry.headingDeg === 'number' && (
-                <span className="border-l border-zinc-700 pl-2 font-mono text-[11px] text-zinc-300">
+                <span className="border-l border-zinc-700 pl-2 font-mono text-[11px] tabular-nums text-zinc-300">
                   {Math.round(telemetry.headingDeg)}°
                 </span>
               )}

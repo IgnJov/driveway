@@ -81,7 +81,7 @@ export function MiniSpeedometer({
 
   return (
     <div
-      className={`pointer-events-none flex h-[108px] w-[116px] flex-col items-center justify-center rounded-2xl border border-white/15 bg-slate-900/80 shadow-xl backdrop-blur-sm transition-opacity duration-200 ${
+      className={`pointer-events-none flex h-[108px] w-[116px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-zinc-950/85 shadow-xl backdrop-blur-sm transition-opacity duration-200 ${
         hasGps ? "opacity-100" : "opacity-50"
       }`}
     >
@@ -95,7 +95,7 @@ export function MiniSpeedometer({
         <path
           d={TRACK_PATH}
           fill="none"
-          stroke="#334155"
+          stroke="#27272a"
           strokeWidth={7}
           strokeLinecap="round"
         />

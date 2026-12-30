@@ -35,8 +35,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleConfigure,
 }) => {
   return (
-    <header className="relative z-30 flex h-12 shrink-0 items-center justify-between border-b border-zinc-800/90 bg-zinc-950/95 px-3 text-zinc-100 backdrop-blur">
-      {/* Left: Trips toggle + Brand + Active trip label */}
+    <header className="relative z-30 flex h-12 shrink-0 items-center justify-between border-b border-zinc-800/90 bg-zinc-950 px-3 text-zinc-100">
+      {/* Left: Trips toggle + Active trip label */}
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
@@ -48,8 +48,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           }`}
           title="Toggle Trips Drawer"
         >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="8" y1="6" x2="21" y2="6" />
+            <line x1="8" y1="12" x2="21" y2="12" />
+            <line x1="8" y1="18" x2="21" y2="18" />
+            <line x1="3" y1="6" x2="3.01" y2="6" />
+            <line x1="3" y1="12" x2="3.01" y2="12" />
+            <line x1="3" y1="18" x2="3.01" y2="18" />
+          </svg>
           <span>Trips</span>
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-300">
+          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-zinc-300">
             {tripCount}
           </span>
         </button>
@@ -57,22 +65,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <div className="hidden h-5 w-px bg-zinc-800 sm:block" />
 
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-gradient-to-br from-amber-400 to-orange-600 text-[11px] font-black text-zinc-950 shadow-sm">
-            D
-          </span>
           {activeTrip ? (
             <div className="flex min-w-0 items-center gap-2 truncate text-xs">
               <span className="font-semibold text-zinc-100">
                 Trip {activeTrip.index + 1}
               </span>
-              <span className="hidden text-zinc-400 sm:inline">
+              <span className="hidden tabular-nums text-zinc-400 sm:inline">
                 {formatTripClockLabel(activeTrip.startLocalIso)}
               </span>
-              <span className="hidden rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] text-zinc-300 md:inline">
+              <span className="hidden rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] tabular-nums text-zinc-300 md:inline">
                 {formatDuration(activeTrip.durationSec)}
               </span>
               {activeTrip.hasGps && (
-                <span className="hidden rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300 md:inline">
+                <span className="hidden rounded bg-zinc-900 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-300 md:inline">
                   {activeTrip.distanceKm.toFixed(1)} km
                 </span>
               )}
@@ -90,10 +95,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         <button
           type="button"
           onClick={onOpenFolder}
-          className="rounded-md border border-zinc-700/80 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-800"
+          className="flex items-center gap-1.5 rounded-md border border-zinc-700/80 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-zinc-500 hover:bg-zinc-800"
           title={dcimRoot ? `Current folder: ${dcimRoot}` : 'Open DDPAI DCIM folder'}
         >
-          Open Folder
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>Open Folder</span>
         </button>
 
         <div
@@ -132,7 +140,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           title="Configure layout, PiP, 3D camera, and style"
           aria-expanded={configureOpen}
         >
-          <span aria-hidden="true">⚙</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14" />
+            <line x1="4" y1="10" x2="4" y2="3" />
+            <line x1="12" y1="21" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12" y2="3" />
+            <line x1="20" y1="21" x2="20" y2="16" />
+            <line x1="20" y1="12" x2="20" y2="3" />
+            <line x1="1" y1="14" x2="7" y2="14" />
+            <line x1="9" y1="8" x2="15" y2="8" />
+            <line x1="17" y1="16" x2="23" y2="16" />
+          </svg>
           <span className="hidden sm:inline">Configure</span>
         </button>
       </div>

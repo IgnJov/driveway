@@ -62,21 +62,24 @@ export const ConfigurePopover: React.FC<ConfigurePopoverProps> = ({
       />
 
       <div
-        className="fixed right-3 top-14 z-50 w-72 space-y-4 rounded-xl border border-zinc-700/80 bg-zinc-950/95 p-4 text-zinc-100 shadow-2xl backdrop-blur"
+        className="fixed right-3 top-14 z-50 max-h-[calc(100vh-4.5rem)] w-72 space-y-4 overflow-y-auto rounded-xl border border-zinc-700/80 bg-zinc-950/95 p-4 text-zinc-100 shadow-2xl backdrop-blur"
         role="dialog"
         aria-label="Viewer configuration"
       >
         <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200">
-            Configure
+          <h3 className="text-sm font-semibold text-zinc-100">
+            Settings
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="rounded px-1 text-xs text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            className="rounded p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
             aria-label="Close configure popover"
           >
-            ✕
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
           </button>
         </div>
 

@@ -912,29 +912,29 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     <div className="relative h-full w-full overflow-hidden select-none bg-[#1b2645]">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Subtle status corner badges */}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5">
+      {/* Subtle status corner badges (bottom-right so top quick HUD never overlaps) */}
+      <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex flex-col items-end gap-1.5">
         {inflightCount > 0 && settings.cameraMode !== "overview" && (
-          <div className="flex items-center gap-1.5 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium tracking-wide text-sky-200 backdrop-blur-sm border border-sky-400/30 shadow">
+          <div className="flex items-center gap-1.5 rounded-full border border-sky-400/30 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-medium tracking-wide text-sky-200 shadow backdrop-blur-sm">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" />
             Streaming OSM tiles...
           </div>
         )}
         {offlineMode && settings.cameraMode !== "overview" && (
-          <div className="rounded-full bg-amber-950/80 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 backdrop-blur-sm border border-amber-400/30 shadow">
+          <div className="rounded-full border border-amber-400/30 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 shadow backdrop-blur-sm">
             Offline Map Mode
           </div>
         )}
-        {gpsLost && settings.cameraMode !== "overview" && (
-          <div className="rounded-full bg-rose-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-200 backdrop-blur-sm border border-rose-400/40 shadow">
+        {gpsLost && !showGpsLostCard && settings.cameraMode !== "overview" && (
+          <div className="rounded-full border border-rose-400/40 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-200 shadow backdrop-blur-sm">
             GPS Signal Lost
           </div>
         )}
       </div>
 
       {/* Compact on-map quick HUD (top-right) */}
-      <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
-        <div className="flex items-center rounded-full bg-slate-900/80 p-0.5 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg">
+      <div className="absolute top-2.5 right-2.5 z-10 flex max-w-[calc(100%-20px)] flex-wrap items-center justify-end gap-1.5">
+        <div className="flex items-center rounded-full border border-white/10 bg-zinc-950/85 p-0.5 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm">
           {(
             [
               { id: "isometric", label: "Iso" },
@@ -950,8 +950,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
                 onClick={() => onCameraModeChange?.(mode.id)}
                 className={`rounded-full px-2 py-0.5 transition ${
                   active
-                    ? "bg-amber-400 text-slate-950 shadow-sm"
-                    : "text-slate-200 hover:bg-white/10"
+                    ? "bg-amber-400 text-zinc-950 shadow-sm"
+                    : "text-zinc-200 hover:bg-white/10"
                 }`}
               >
                 {mode.label}
@@ -964,7 +964,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           type="button"
           onClick={handleResetView}
           title="Reset camera angle & zoom"
-          className="rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg transition hover:bg-slate-800/90"
+          className="rounded-full border border-white/10 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm transition hover:bg-zinc-900"
         >
           Reset
         </button>
@@ -974,13 +974,13 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             type="button"
             onClick={handleCycleLighting}
             title="Cycle lighting mood (Auto / Day / Golden / Night)"
-            className="rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-amber-200 backdrop-blur-sm border border-amber-300/30 shadow-lg transition hover:bg-slate-800/90"
+            className="rounded-full border border-white/10 bg-zinc-950/85 px-2.5 py-1 text-[11px] font-semibold text-amber-200 shadow-lg backdrop-blur-sm transition hover:bg-zinc-900"
           >
             {activeLightingLabel}
           </button>
         )}
 
-        <div className="flex items-center rounded-full bg-slate-900/80 p-0.5 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg">
+        <div className="flex items-center rounded-full border border-white/10 bg-zinc-950/85 p-0.5 text-[11px] font-semibold text-zinc-200 shadow-lg backdrop-blur-sm">
           {(
             [
               { id: "full", label: "Full" },
@@ -1000,8 +1000,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
                 }
                 className={`rounded-full px-2 py-0.5 transition ${
                   active
-                    ? "bg-emerald-400 text-slate-950 shadow-sm"
-                    : "text-slate-200 hover:bg-white/10"
+                    ? "bg-amber-400 text-zinc-950 shadow-sm"
+                    : "text-zinc-200 hover:bg-white/10"
                 }`}
               >
                 {q.label}
@@ -1013,7 +1013,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
       {/* Overview hint badge */}
       {settings.cameraMode === "overview" && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-slate-900/75 px-3.5 py-1 text-xs font-medium text-amber-100 backdrop-blur-sm border border-white/15">
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/10 bg-zinc-950/85 px-3.5 py-1 text-xs font-medium text-amber-100 backdrop-blur-sm">
           Click a stage flag to dive into that trip
         </div>
       )}
@@ -1035,13 +1035,13 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       {showGpsLostCard && settings.cameraMode !== "overview" && tripDetail && (() => {
         const nextFixSec = findNextValidGpsTime(tripDetail, currentTimeSec);
         return (
-          <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px]">
-            <div className="pointer-events-auto flex max-w-[240px] flex-col items-center gap-2 rounded-2xl border border-white/15 bg-slate-900/85 px-4 py-3.5 text-center shadow-2xl">
-              <div className="h-5 w-5 animate-spin rounded-full border-2 border-slate-500 border-t-amber-400" />
+          <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center bg-zinc-950/35 backdrop-blur-[2px]">
+            <div className="pointer-events-auto flex max-w-[240px] flex-col items-center gap-2 rounded-2xl border border-white/10 bg-zinc-950/90 px-4 py-3.5 text-center shadow-2xl">
+              <div className="h-5 w-5 animate-spin rounded-full border-2 border-zinc-600 border-t-amber-400" />
               <div className="text-xs font-semibold text-amber-200">
                 Acquiring GPS Signal...
               </div>
-              <p className="text-[11px] leading-snug text-slate-300">
+              <p className="text-[11px] leading-snug text-zinc-300">
                 {nextFixSec !== null
                   ? "No valid fix at this timestamp yet."
                   : "No further GPS fixes in this trip."}
@@ -1050,7 +1050,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
                 <button
                   type="button"
                   onClick={() => onSeek(nextFixSec)}
-                  className="mt-0.5 rounded-full bg-amber-400 px-3 py-1 text-[11px] font-bold text-slate-950 shadow transition hover:bg-amber-300"
+                  className="mt-0.5 rounded-full bg-amber-400 px-3 py-1 text-[11px] font-bold text-zinc-950 shadow transition hover:bg-amber-300"
                 >
                   Jump to next GPS fix
                 </button>

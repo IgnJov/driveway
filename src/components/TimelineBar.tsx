@@ -127,16 +127,25 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
     : formatDuration(displayTimeSec);
 
   return (
-    <div className="z-30 flex h-16 shrink-0 items-center gap-3 border-t border-zinc-800/90 bg-zinc-950/95 px-3 text-zinc-100 backdrop-blur">
+    <div className="z-30 flex h-16 shrink-0 items-center gap-3 border-t border-zinc-800/90 bg-zinc-950 px-3 text-zinc-100">
       {/* Play / Pause */}
       <button
         type="button"
         onClick={onTogglePlay}
-        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-sm font-bold text-zinc-950 shadow transition hover:bg-amber-400 active:scale-95"
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-400 text-zinc-950 shadow transition hover:bg-amber-300 active:scale-95"
         title={playing ? 'Pause (Space)' : 'Play (Space)'}
         aria-label={playing ? 'Pause' : 'Play'}
       >
-        {playing ? '❚❚' : '▶'}
+        {playing ? (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="translate-x-px" aria-hidden="true">
+            <polygon points="6,4 20,12 6,20" />
+          </svg>
+        )}
       </button>
 
       {/* Speed buttons */}
@@ -184,7 +193,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
           <div className="relative h-2 w-full overflow-hidden rounded-full bg-zinc-800 transition-all group-hover:h-2.5">
             {/* Fill */}
             <div
-              className="h-full bg-gradient-to-r from-amber-500 to-orange-500"
+              className="h-full bg-amber-400"
               style={{ width: `${progressPct}%` }}
             />
 
@@ -228,7 +237,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
           />
         </div>
 
-        <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-400">
           <span>
             {formatDuration(displayTimeSec)} / {formatDuration(durationSec)}
           </span>
@@ -238,7 +247,7 @@ export const TimelineBar: React.FC<TimelineBarProps> = ({
 
       {/* Right clip counter */}
       <div className="hidden shrink-0 flex-col items-end text-right sm:flex">
-        <span className="font-mono text-xs font-semibold text-zinc-200">
+        <span className="font-mono text-xs font-semibold tabular-nums text-zinc-200">
           {clips.length > 0 ? `Clip ${activeClipIndex + 1} / ${clips.length}` : 'No clips'}
         </span>
         <span className="text-[10px] text-zinc-500">
