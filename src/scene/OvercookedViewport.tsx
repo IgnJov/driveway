@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { MiniSpeedometer } from "../components/MiniSpeedometer";
 import type {
   AppSettings,
   EventPin,
@@ -164,6 +165,11 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   const [inflightCount, setInflightCount] = useState(0);
   const [hoveredPin, setHoveredPin] = useState<HoveredPinState | null>(null);
   const [showRearPolaroid, setShowRearPolaroid] = useState(false);
+  const [speedoHud, setSpeedoHud] = useState<{
+    speedKmh: number;
+    headingDeg: number;
+    hasGps: boolean;
+  }>({ speedKmh: 0, headingDeg: 0, hasGps: false });
   const triggerCorridorStreamRef = useRef<((lat: number, lon: number) => void) | null>(null);
   const hadValidGpsRef = useRef(false);
   const gpsLostSinceRef = useRef<number | null>(null);
@@ -589,6 +595,16 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           z: rawPose.z + world.snapOffset.z,
         };
         setGpsLost((prev) => (prev === !pose.hasGps ? prev : !pose.hasGps));
+        const roundedSpeed = Math.round(rawPose.speedKmh);
+        const headingDeg =
+          ((Math.round((rawPose.headingRad * 180) / Math.PI) % 360) + 360) % 360;
+        setSpeedoHud((prev) =>
+          prev.hasGps === rawPose.hasGps &&
+          prev.speedKmh === roundedSpeed &&
+          Math.abs(prev.headingDeg - headingDeg) < 2
+            ? prev
+            : { speedKmh: roundedSpeed, headingDeg, hasGps: rawPose.hasGps },
+        );
         if (pose.hasGps) {
           hadValidGpsRef.current = true;
           gpsLostSinceRef.current = null;
@@ -1001,6 +1017,19 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           Click a stage flag to dive into that trip
         </div>
       )}
+
+      {/* Mini speedometer HUD (bottom-left, hidden in Overview & Cinema corner mini-map) */}
+      {tripDetail &&
+        settings.cameraMode !== "overview" &&
+        settings.layout !== "cinema" && (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10">
+            <MiniSpeedometer
+              speedKmh={speedoHud.speedKmh}
+              headingDeg={speedoHud.headingDeg}
+              hasGps={speedoHud.hasGps}
+            />
+          </div>
+        )}
 
       {/* Soft-blur GPS Lost overlay (immediate on initial no-fix or >3s mid-trip loss) */}
       {showGpsLostCard && settings.cameraMode !== "overview" && tripDetail && (() => {
