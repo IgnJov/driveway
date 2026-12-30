@@ -113,7 +113,11 @@ fn parse_mvhd(buf: &[u8], start: usize, end: usize) -> Option<f64> {
     if timescale == 0 || duration == 0 {
         return None;
     }
-    Some(duration as f64 / timescale as f64)
+    let secs = duration as f64 / timescale as f64;
+    if !secs.is_finite() || secs > 86_400.0 {
+        return None;
+    }
+    Some(secs)
 }
 
 fn parse_mp4_duration_bytes(buf: &[u8]) -> Option<f64> {
@@ -205,5 +209,19 @@ mod tests {
 
         let dur = parse_mp4_duration_bytes(&data).expect("expected Some(duration)");
         assert!((dur - 60.0).abs() < 0.001, "expected ~60.0, got {dur}");
+    }
+
+    #[test]
+    fn test_rejects_unreasonable_mvhd_v1_duration() {
+        let ftyp = make_box(b"ftyp", b"isom\x00\x00\x02\x00isom");
+        let mut mvhd_payload = vec![0u8; 112];
+        mvhd_payload[0] = 1;
+        mvhd_payload[20..24].copy_from_slice(&1u32.to_be_bytes());
+        mvhd_payload[24..32].copy_from_slice(&u64::MAX.to_be_bytes());
+        let moov = make_box(b"moov", &make_box(b"mvhd", &mvhd_payload));
+        let mut data = Vec::new();
+        data.extend_from_slice(&ftyp);
+        data.extend_from_slice(&moov);
+        assert!(parse_mp4_duration_bytes(&data).is_none());
     }
 }

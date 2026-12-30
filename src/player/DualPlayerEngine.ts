@@ -77,7 +77,7 @@ export function buildStreamUrl(
   maxHeight?: number,
 ): string {
   const base = mediaBaseUrl.replace(/\/+$/, '');
-  const cleanPath = relPath.replace(/^\/+/, '');
+  const cleanPath = relPath.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
   const clampedStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
   const heightParam =
     maxHeight !== undefined && Number.isFinite(maxHeight) && maxHeight > 0
@@ -92,7 +92,7 @@ export function buildMediaUrl(
   relPath: string,
 ): string {
   const base = mediaBaseUrl.replace(/\/+$/, '');
-  const cleanPath = relPath.replace(/^\/+/, '');
+  const cleanPath = relPath.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
   return `${base}/${mediaToken}/media/${cleanPath}`;
 }
 

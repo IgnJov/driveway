@@ -24,7 +24,7 @@ export function buildIncidentMediaUrl(
 ): string | null {
   if (!relPath || !baseUrl || !token) return null;
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  const cleanRel = relPath.replace(/^\/+/, '');
+  const cleanRel = relPath.replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/');
   return `${cleanBase}/${token}/media/${cleanRel}`;
 }
 

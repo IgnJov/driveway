@@ -40,7 +40,7 @@ pub fn save_library(path: &Path, data: &LibraryMetadata) -> Result<(), String> {
     let json = serde_json::to_string_pretty(data)
         .map_err(|e| format!("failed to serialize library metadata: {e}"))?;
 
-    let tmp_path = path.with_extension("json.tmp");
+    let tmp_path = path.with_file_name(format!("library.{}.json.tmp", uuid::Uuid::new_v4()));
     fs::write(&tmp_path, json.as_bytes())
         .map_err(|e| format!("failed to write temp library file: {e}"))?;
 
@@ -202,7 +202,7 @@ fn join_safe_rel_path(root: &Path, raw_rel: &str) -> Result<PathBuf, String> {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." {
+        if seg == ".." || seg.contains(':') {
             return Err(format!("Unsafe path traversal rejected: {raw_rel}"));
         }
         match Path::new(seg).components().next() {
@@ -212,6 +212,8 @@ fn join_safe_rel_path(root: &Path, raw_rel: &str) -> Result<PathBuf, String> {
     }
     Ok(out)
 }
+
+const MAX_GPX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
 
 fn copy_rel_file(
     dcim_root: &Path,
@@ -226,12 +228,19 @@ fn copy_rel_file(
         }
         return Ok(None);
     }
+    let canon_root = fs::canonicalize(dcim_root)
+        .map_err(|e| format!("DCIM root unavailable: {e}"))?;
+    let canon_src = fs::canonicalize(&src)
+        .map_err(|e| format!("Source file unreadable: {e}"))?;
+    if !canon_src.starts_with(&canon_root) {
+        return Err(format!("Source file escapes DCIM root: {rel_path}"));
+    }
     let dst = join_safe_rel_path(archive_dir, rel_path)?;
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
     }
-    let bytes = fs::copy(&src, &dst)
+    let bytes = fs::copy(&canon_src, &dst)
         .map_err(|e| format!("Failed to copy {} -> {}: {e}", src.display(), dst.display()))?;
     Ok(Some(bytes))
 }
@@ -323,10 +332,19 @@ pub fn archive_trip_blocking(
                 };
                 if let Some(prefix) = extract_14_digit_prefix(file_name) {
                     if prefixes.contains(&prefix) {
+                        let Ok(canon_root) = fs::canonicalize(dcim_root) else {
+                            continue;
+                        };
+                        let Ok(canon_path) = fs::canonicalize(&path) else {
+                            continue;
+                        };
+                        if !canon_path.starts_with(&canon_root) {
+                            continue;
+                        }
                         fs::create_dir_all(&gps_dst_dir)
                             .map_err(|e| format!("Failed to create 203gps directory: {e}"))?;
                         let dst = gps_dst_dir.join(file_name);
-                        let n = fs::copy(&path, &dst)
+                        let n = fs::copy(&canon_path, &dst)
                             .map_err(|e| format!("Failed to copy GPX {}: {e}", path.display()))?;
                         files_copied += 1;
                         bytes_copied += n;
@@ -359,9 +377,13 @@ pub fn archive_trip_blocking(
                     continue;
                 };
                 for tar_entry_res in tar_entries {
-                    let Ok(mut tar_entry) = tar_entry_res else {
+                    use std::io::Read;
+                    let Ok(tar_entry) = tar_entry_res else {
                         continue;
                     };
+                    if !tar_entry.header().entry_type().is_file() {
+                        continue;
+                    }
                     let entry_name = match tar_entry.path() {
                         Ok(p) => p
                             .file_name()
@@ -387,8 +409,13 @@ pub fn archive_trip_blocking(
                     let dst = gps_dst_dir.join(&entry_name);
                     let mut out = File::create(&dst)
                         .map_err(|e| format!("Failed to create GPX {}: {e}", dst.display()))?;
-                    let n = io::copy(&mut tar_entry, &mut out)
+                    let n = io::copy(&mut tar_entry.take(MAX_GPX_ENTRY_BYTES + 1), &mut out)
                         .map_err(|e| format!("Failed to extract GPX {}: {e}", entry_name))?;
+                    if n > MAX_GPX_ENTRY_BYTES {
+                        drop(out);
+                        let _ = fs::remove_file(&dst);
+                        continue;
+                    }
                     files_copied += 1;
                     bytes_copied += n;
                     copied_gpx_names.insert(entry_name.to_ascii_lowercase());

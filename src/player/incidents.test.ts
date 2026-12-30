@@ -174,4 +174,10 @@ describe('incidents', () => {
     expect(groups[1].incidents.map((i) => i.id)).toEqual(['t1-early', 't1-late']);
     expect(groups[2].trip).toBeNull();
   });
+
+  it('percent-encodes special characters per segment in incident media URLs', () => {
+    expect(buildIncidentMediaUrl('http://127.0.0.1:9999', 'tok', '201photo/front/ev #1?a=1 50%.jpg')).toBe(
+      'http://127.0.0.1:9999/tok/media/201photo/front/ev%20%231%3Fa%3D1%2050%25.jpg',
+    );
+  });
 });

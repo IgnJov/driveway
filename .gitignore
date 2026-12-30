@@ -8,3 +8,9 @@ graphify-out/
 .env.*
 *.key
 *.key.pub
+*.pem
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.minisign

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { DualPlayerEngine, type VideoLike } from './DualPlayerEngine';
+import { DualPlayerEngine, buildMediaUrl, buildStreamUrl, type VideoLike } from './DualPlayerEngine';
 import type { TripDetail } from '../types/ipc';
 
 interface MockVideo extends VideoLike {
@@ -298,5 +298,14 @@ describe('DualPlayerEngine', () => {
     frontA.emit('error');
     expect(engine.getState().mediaDisconnected).toBe(true);
     expect(listener).toHaveBeenCalled();
+  });
+
+  it('percent-encodes special characters per segment in media and stream URLs', () => {
+    expect(buildStreamUrl(BASE_URL, TOKEN, '200video/front/clip #1?a=1 50%.mp4', 2, 720)).toBe(
+      `${BASE_URL}/${TOKEN}/stream/200video/front/clip%20%231%3Fa%3D1%2050%25.mp4?start=2.00&height=720`,
+    );
+    expect(buildMediaUrl(BASE_URL, TOKEN, '201photo/front/img #1?x%.jpg')).toBe(
+      `${BASE_URL}/${TOKEN}/media/201photo/front/img%20%231%3Fx%25.jpg`,
+    );
   });
 });

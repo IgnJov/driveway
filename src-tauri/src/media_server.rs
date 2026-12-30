@@ -129,6 +129,9 @@ pub fn resolve_ffmpeg_path() -> PathBuf {
         .get_or_init(|| {
             if let Ok(path_var) = std::env::var("PATH") {
                 for dir in std::env::split_paths(&path_var) {
+                    if !dir.is_absolute() {
+                        continue;
+                    }
                     let exe = dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
                     if exe.is_file() {
                         return exe;
@@ -377,16 +380,22 @@ fn content_type_for_path(path: &Path) -> &'static str {
 }
 
 fn parse_range_header(range_val: &str, file_size: u64) -> Option<(u64, u64)> {
+    if file_size == 0 {
+        return None;
+    }
     let s = range_val.strip_prefix("bytes=")?;
     let (start_s, end_s) = s.split_once('-')?;
     if start_s.is_empty() {
         let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
         let start = file_size.saturating_sub(suffix);
-        return Some((start, file_size.saturating_sub(1)));
+        return Some((start, file_size - 1));
     }
     let start: u64 = start_s.parse().ok()?;
     let end: u64 = if end_s.is_empty() {
-        file_size.saturating_sub(1)
+        file_size - 1
     } else {
         end_s.parse().ok()?
     };
@@ -406,7 +415,7 @@ fn normalize_rel_path(raw: &str) -> Option<PathBuf> {
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." {
+        if seg == ".." || seg.contains(':') {
             return None;
         }
         let p = Path::new(seg);
@@ -422,7 +431,15 @@ fn normalize_rel_path(raw: &str) -> Option<PathBuf> {
     }
 }
 
-fn resolve_safe_path(state: &MediaServerState, token: &str, raw_rel: &str) -> Result<PathBuf, Response> {
+const MEDIA_ALLOWED_EXTS: &[&str] = &["mp4", "jpg", "jpeg", "png", "webp"];
+const STREAM_ALLOWED_EXTS: &[&str] = &["mp4"];
+
+fn resolve_safe_path(
+    state: &MediaServerState,
+    token: &str,
+    raw_rel: &str,
+    allowed_exts: &[&str],
+) -> Result<PathBuf, Response> {
     if token != state.token {
         return Err((StatusCode::FORBIDDEN, "Invalid token").into_response());
     }
@@ -430,6 +447,18 @@ fn resolve_safe_path(state: &MediaServerState, token: &str, raw_rel: &str) -> Re
     let Some(rel_path) = normalize_rel_path(raw_rel) else {
         return Err((StatusCode::FORBIDDEN, "Invalid path").into_response());
     };
+
+    let ext_ok = rel_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            let lower = e.to_ascii_lowercase();
+            allowed_exts.iter().any(|allowed| *allowed == lower)
+        })
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err((StatusCode::FORBIDDEN, "Disallowed file type").into_response());
+    }
 
     let root_opt = state.dcim_root.read().ok().and_then(|g| g.clone());
     let Some(root) = root_opt else {
@@ -467,7 +496,7 @@ async fn serve_media(
 ) -> Response {
     let state_for_check = state.clone();
     let path = match tokio::task::spawn_blocking(move || {
-        resolve_safe_path(&state_for_check, &token, &rel_path)
+        resolve_safe_path(&state_for_check, &token, &rel_path, MEDIA_ALLOWED_EXTS)
     })
     .await
     {
@@ -489,12 +518,25 @@ async fn serve_media(
         let Some((start, end)) = parse_range_header(range_hdr, file_size) else {
             return (
                 StatusCode::RANGE_NOT_SATISFIABLE,
-                [(header::CONTENT_RANGE, format!("bytes */{file_size}"))],
+                [
+                    (header::CONTENT_RANGE, format!("bytes */{file_size}")),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                ],
                 "Range not satisfiable",
             )
                 .into_response();
         };
-        let len = end - start + 1;
+        let Some(len) = end.checked_sub(start).and_then(|d| d.checked_add(1)) else {
+            return (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [
+                    (header::CONTENT_RANGE, format!("bytes */{file_size}")),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                ],
+                "Range not satisfiable",
+            )
+                .into_response();
+        };
         if file.seek(SeekFrom::Start(start)).await.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, "seek failed").into_response();
         }
@@ -509,6 +551,7 @@ async fn serve_media(
                     format!("bytes {start}-{end}/{file_size}"),
                 ),
                 (header::CONTENT_LENGTH, len.to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ],
             body,
         )
@@ -522,6 +565,7 @@ async fn serve_media(
             (header::CONTENT_TYPE, content_type.to_string()),
             (header::ACCEPT_RANGES, "bytes".to_string()),
             (header::CONTENT_LENGTH, file_size.to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         body,
     )
@@ -546,7 +590,7 @@ async fn serve_stream(
 ) -> Response {
     let state_for_check = state.clone();
     let path = match tokio::task::spawn_blocking(move || {
-        resolve_safe_path(&state_for_check, &token, &rel_path)
+        resolve_safe_path(&state_for_check, &token, &rel_path, STREAM_ALLOWED_EXTS)
     })
     .await
     {
@@ -592,7 +636,7 @@ async fn serve_stream(
         cmd.args(["-ss", ss.as_str()]);
     }
 
-    cmd.arg("-i").arg(&path);
+    cmd.args(["-protocol_whitelist", "file"]).arg("-i").arg(&path);
 
     if let Some(ref ss) = post_ss {
         cmd.args(["-ss", ss.as_str()]);
@@ -657,6 +701,7 @@ async fn serve_stream(
         [
             (header::CONTENT_TYPE, "video/mp4".to_string()),
             (header::CACHE_CONTROL, "no-store".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         body,
     )
@@ -938,6 +983,41 @@ mod tests {
             .await
             .unwrap();
         assert!(blocked.headers().get("access-control-allow-origin").is_none());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn test_parse_range_header_rejects_suffix_zero_and_empty_file() {
+        assert_eq!(parse_range_header("bytes=-0", 1024), None);
+        assert_eq!(parse_range_header("bytes=-10", 0), None);
+        assert_eq!(parse_range_header("bytes=0-10", 0), None);
+        assert_eq!(parse_range_header("bytes=-10", 100), Some((90, 99)));
+    }
+
+    #[tokio::test]
+    async fn test_media_server_enforces_ext_allowlist_ads_and_nosniff() {
+        let root = temp_dcim_dir();
+        std::fs::write(root.join("secret.txt"), b"nope").unwrap();
+        std::fs::write(root.join("ok.jpg"), b"img").unwrap();
+        let handle = start_media_server(Some(root.clone())).await.unwrap();
+        let client = reqwest::Client::new();
+
+        let txt_url = format!("{}/{}/media/secret.txt", handle.base_url, handle.token);
+        assert_eq!(client.get(&txt_url).send().await.unwrap().status().as_u16(), 403);
+
+        let ads_url = format!("{}/{}/media/ok.jpg:ads", handle.base_url, handle.token);
+        assert_eq!(client.get(&ads_url).send().await.unwrap().status().as_u16(), 403);
+
+        let ok_url = format!("{}/{}/media/ok.jpg", handle.base_url, handle.token);
+        let resp = client.get(&ok_url).send().await.unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(
+            resp.headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

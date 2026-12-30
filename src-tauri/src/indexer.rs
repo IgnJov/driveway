@@ -307,9 +307,14 @@ fn load_all_gpx_entries(dcim_root: &Path) -> Vec<RawGpxEntry> {
         }
     }
 
+    const MAX_GPX_ENTRY_BYTES: u64 = 16 * 1024 * 1024;
     let mut parsed_loose: Vec<RawGpxEntry> = loose_paths
         .par_iter()
         .filter_map(|path| {
+            let meta = fs::metadata(path).ok()?;
+            if meta.len() > MAX_GPX_ENTRY_BYTES {
+                return None;
+            }
             let bytes = fs::read(path).ok()?;
             let name = path.file_name().and_then(|s| s.to_str())?;
             let file_prefix = extract_clip_prefix_and_nominal(name).map(|(p, _)| p);
@@ -333,9 +338,12 @@ fn load_all_gpx_entries(dcim_root: &Path) -> Vec<RawGpxEntry> {
                 return batch;
             };
             for entry_res in entries {
-                let Ok(mut entry) = entry_res else {
+                let Ok(entry) = entry_res else {
                     continue;
                 };
+                if !entry.header().entry_type().is_file() {
+                    continue;
+                }
                 let entry_name = match entry.path() {
                     Ok(p) => p
                         .file_name()
@@ -348,7 +356,10 @@ fn load_all_gpx_entries(dcim_root: &Path) -> Vec<RawGpxEntry> {
                     continue;
                 }
                 let mut bytes = Vec::new();
-                if entry.read_to_end(&mut bytes).is_err() {
+                if entry.take(MAX_GPX_ENTRY_BYTES + 1).read_to_end(&mut bytes).is_err() {
+                    continue;
+                }
+                if (bytes.len() as u64) > MAX_GPX_ENTRY_BYTES {
                     continue;
                 }
                 let file_prefix = extract_clip_prefix_and_nominal(&entry_name).map(|(p, _)| p);
@@ -671,8 +682,14 @@ pub fn index_dcim(
 
         let start_dt = raw_clips[start_i].start_dt;
         let last_rc = &raw_clips[end_i - 1];
-        let end_dt = last_rc.start_dt
-            + chrono::Duration::milliseconds((last_rc.duration_sec * 1000.0).round() as i64);
+        let ms = if last_rc.duration_sec.is_finite() && last_rc.duration_sec >= 0.0 {
+            (last_rc.duration_sec * 1000.0).round() as i64
+        } else {
+            0
+        };
+        let end_dt = chrono::Duration::try_milliseconds(ms)
+            .and_then(|d| last_rc.start_dt.checked_add_signed(d))
+            .unwrap_or(last_rc.start_dt);
 
         let summary = TripSummary {
             id: trip_id.clone(),

@@ -32,7 +32,7 @@ fn join_safe_rel_path(dcim_root: &Path, raw_rel: &str) -> Result<PathBuf, String
         if seg.is_empty() || seg == "." {
             continue;
         }
-        if seg == ".." {
+        if seg == ".." || seg.contains(':') {
             return Err(format!("Unsafe clip path traversal: {raw_rel}"));
         }
         match Path::new(seg).components().next() {
@@ -67,6 +67,9 @@ pub fn compute_clip_slices(
 
     let mut slices = Vec::new();
     for clip in clips {
+        if !clip.trip_offset_sec.is_finite() || !clip.duration_sec.is_finite() {
+            return Err("Clip timing metadata must be finite numbers.".to_string());
+        }
         let clip_start = clip.trip_offset_sec;
         let clip_end = clip.trip_offset_sec + clip.duration_sec.max(0.0);
         let overlap_start = start_sec.max(clip_start);
@@ -166,6 +169,12 @@ pub fn build_trip_gpx(trip: &TripDetail) -> Result<(String, usize), String> {
 }
 
 fn run_ffmpeg(args: &[String]) -> Result<(), String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    const FFMPEG_TIMEOUT: Duration = Duration::from_secs(300);
+    const MAX_STDERR_BYTES: u64 = 64 * 1024;
+
     let ffmpeg = resolve_ffmpeg_path();
     let mut cmd = Command::new(&ffmpeg);
     cmd.args(args)
@@ -176,14 +185,47 @@ fn run_ffmpeg(args: &[String]) -> Result<(), String> {
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to start FFmpeg ({}): {e}", ffmpeg.display()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.take(MAX_STDERR_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = Instant::now() + FFMPEG_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("FFmpeg export timed out.".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Failed waiting for FFmpeg: {e}"));
+            }
+        }
+    };
+
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         let msg = stderr.trim();
         return Err(if msg.is_empty() {
-            format!("FFmpeg exited with status {}", output.status)
+            format!("FFmpeg exited with status {status}")
         } else {
             format!("FFmpeg export failed: {msg}")
         });
@@ -214,6 +256,8 @@ fn build_concat_args(
         args.push(format!("{:.3}", slice.offset_in_clip_sec));
         args.push("-t".to_string());
         args.push(format!("{:.3}", slice.duration_sec));
+        args.push("-protocol_whitelist".to_string());
+        args.push("file".to_string());
         args.push("-i".to_string());
         args.push(src.to_string_lossy().to_string());
     }
@@ -298,6 +342,8 @@ fn build_pip_args(slices: &[ClipSlice], include_audio: bool, output_path: &Path)
         args.push(format!("{:.3}", slice.offset_in_clip_sec));
         args.push("-t".to_string());
         args.push(format!("{:.3}", slice.duration_sec));
+        args.push("-protocol_whitelist".to_string());
+        args.push("file".to_string());
         args.push("-i".to_string());
         args.push(slice.front_path.to_string_lossy().to_string());
     }
@@ -307,6 +353,8 @@ fn build_pip_args(slices: &[ClipSlice], include_audio: bool, output_path: &Path)
         args.push(format!("{:.3}", slice.offset_in_clip_sec));
         args.push("-t".to_string());
         args.push(format!("{:.3}", slice.duration_sec));
+        args.push("-protocol_whitelist".to_string());
+        args.push("file".to_string());
         args.push("-i".to_string());
         args.push(rear.to_string_lossy().to_string());
     }
@@ -390,7 +438,9 @@ pub fn export_clip_range_blocking(
         return Err(format!("Unsupported export channel: {}", req.channel));
     }
     let output_path = validate_output_path(&req.output_path, "mp4")?;
-    let slices = compute_clip_slices(dcim_root, &trip.clips, req.start_sec, req.end_sec)?;
+    let canon_root = std::fs::canonicalize(dcim_root)
+        .map_err(|e| format!("DCIM root unavailable: {e}"))?;
+    let slices = compute_clip_slices(&canon_root, &trip.clips, req.start_sec, req.end_sec)?;
 
     for slice in &slices {
         if channel == "front" || channel == "pip" {
@@ -400,6 +450,11 @@ pub fn export_clip_range_blocking(
                     slice.front_path.display()
                 ));
             }
+            let canon_front = std::fs::canonicalize(&slice.front_path)
+                .map_err(|e| format!("Front clip unreadable: {e}"))?;
+            if !canon_front.starts_with(&canon_root) {
+                return Err("Front clip escapes DCIM root.".to_string());
+            }
         }
         if channel == "rear" || channel == "pip" {
             let rear = slice
@@ -408,6 +463,11 @@ pub fn export_clip_range_blocking(
                 .ok_or_else(|| "Selected range has no rear camera clip.".to_string())?;
             if !rear.is_file() {
                 return Err(format!("Rear clip file not found: {}", rear.display()));
+            }
+            let canon_rear = std::fs::canonicalize(rear)
+                .map_err(|e| format!("Rear clip unreadable: {e}"))?;
+            if !canon_rear.starts_with(&canon_root) {
+                return Err("Rear clip escapes DCIM root.".to_string());
             }
         }
     }

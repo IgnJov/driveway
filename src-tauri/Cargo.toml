@@ -1,6 +1,6 @@
 [package]
 name = "ddpai-drive-world"
-version = "0.1.5"
+version = "0.1.6"
 description = "DDPAI Drive World desktop viewer"
 edition = "2021"
 
