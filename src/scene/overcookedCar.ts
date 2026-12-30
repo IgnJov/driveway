@@ -63,6 +63,36 @@ function createAlertSprite(): THREE.Sprite {
   return sprite;
 }
 
+function createContactShadowMesh(): THREE.Mesh {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    const grad = ctx.createRadialGradient(64, 64, 12, 64, 64, 60);
+    grad.addColorStop(0, "rgba(10, 14, 22, 0.58)");
+    grad.addColorStop(0.55, "rgba(10, 14, 22, 0.32)");
+    grad.addColorStop(1, "rgba(10, 14, 22, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+  });
+  const geom = new THREE.PlaneGeometry(3.8, 5.8);
+  geom.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = "contact-shadow";
+  mesh.position.set(0, 0.06, 0);
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
 function normalizeCarStyle(style: string): CarStyle {
   if (style === "suv" || style === "hatch" || style === "van") return style;
   return "van";
@@ -71,12 +101,35 @@ function normalizeCarStyle(style: string): CarStyle {
 export function createOvercookedCar(initialStyle: string = "van"): OvercookedCarController {
   const root = new THREE.Group();
   root.name = "overcooked-car";
+  root.scale.setScalar(1.7);
+
+  // Soft radial contact shadow directly beneath the wheels
+  const contactShadow = createContactShadowMesh();
+  root.add(contactShadow);
+
+  // Subtle pulsing warm-orange ground halo so the toy car pops in dense city tiles
+  const haloGeom = new THREE.RingGeometry(2.6, 3.1, 36);
+  haloGeom.rotateX(-Math.PI / 2);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xff7b3a,
+    transparent: true,
+    opacity: 0.48,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const groundHalo = new THREE.Mesh(haloGeom, haloMat);
+  groundHalo.name = "ground-halo";
+  groundHalo.position.set(0, 0.05, 0);
+  groundHalo.renderOrder = 3;
+  root.add(groundHalo);
 
   const bodyPivot = new THREE.Group();
   root.add(bodyPivot);
 
   const wheels: THREE.Mesh[] = [];
+  const frontWheelPivots: THREE.Group[] = [];
   const brakeLightMats: THREE.MeshStandardMaterial[] = [];
+  const headlightLensMats: THREE.MeshStandardMaterial[] = [];
   const headlightCones: THREE.Mesh[] = [];
   let activeStyle: CarStyle = normalizeCarStyle(initialStyle);
   let alertTimer = 0;
@@ -108,7 +161,9 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       bodyPivot.remove(bodyPivot.children[0]);
     }
     wheels.length = 0;
+    frontWheelPivots.length = 0;
     brakeLightMats.length = 0;
+    headlightLensMats.length = 0;
     headlightCones.length = 0;
   }
 
@@ -203,20 +258,22 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
     );
     bodyPivot.add(rearGlass);
 
-    // 4 spinning wheels
-    const wheelOffsets: Array<[number, number]> = [
-      [-width * 0.5 - 0.06, -length * 0.3],
-      [width * 0.5 + 0.06, -length * 0.3],
-      [-width * 0.5 - 0.06, length * 0.3],
-      [width * 0.5 + 0.06, length * 0.3],
+    // 4 spinning wheels (front pair wrapped in steering pivots)
+    const wheelOffsets: Array<[number, number, boolean]> = [
+      [-width * 0.5 - 0.06, -length * 0.3, true],
+      [width * 0.5 + 0.06, -length * 0.3, true],
+      [-width * 0.5 - 0.06, length * 0.3, false],
+      [width * 0.5 + 0.06, length * 0.3, false],
     ];
-    for (const [wx, wz] of wheelOffsets) {
+    for (const [wx, wz, isFront] of wheelOffsets) {
+      const pivot = new THREE.Group();
+      pivot.position.set(wx, 0.46, wz);
+
       const wheel = new THREE.Mesh(
         new THREE.CylinderGeometry(0.46, 0.46, 0.34, 12),
         wheelMat,
       );
       wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(wx, 0.46, wz);
       wheel.castShadow = true;
 
       const hub = new THREE.Mesh(
@@ -225,8 +282,12 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       );
       wheel.add(hub);
 
-      bodyPivot.add(wheel);
+      pivot.add(wheel);
+      bodyPivot.add(pivot);
       wheels.push(wheel);
+      if (isFront) {
+        frontWheelPivots.push(pivot);
+      }
     }
 
     // Brake lights (+Z rear)
@@ -245,11 +306,12 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
 
     // Headlights & volumetric cones (-Z front)
     const headMat = new THREE.MeshStandardMaterial({
-      color: 0xfff8d6,
-      emissive: 0xffe999,
-      emissiveIntensity: 0.9,
-      roughness: 0.2,
+      color: 0xfff8dc,
+      emissive: 0xffd27a,
+      emissiveIntensity: 1.6,
+      roughness: 0.15,
     });
+    headlightLensMats.push(headMat);
     for (const side of [-1, 1]) {
       const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.12), headMat);
       bulb.position.set(side * (width * 0.32), 0.92, -length * 0.5 - 0.02);
@@ -317,14 +379,28 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
         w.rotation.x -= wheelAngularVel * dt;
       }
 
+      // Steer front wheels slightly proportional to roll (clamped to +/-0.35 rad)
+      const targetSteer = THREE.MathUtils.clamp(pose.rollRad * 2.2, -0.35, 0.35);
+      for (const pivot of frontWheelPivots) {
+        pivot.rotation.y += (targetSteer - pivot.rotation.y) * Math.min(1, dt * 12);
+      }
+
+      // Subtle pulsing ground halo ring
+      const haloPulse = 1 + Math.sin(elapsedSec * 3.5) * 0.07;
+      groundHalo.scale.set(haloPulse, 1, haloPulse);
+      haloMat.opacity = 0.34 + (Math.sin(elapsedSec * 3.5) * 0.5 + 0.5) * 0.22;
+
       // Brake lights
       for (const bm of brakeLightMats) {
         bm.emissiveIntensity = pose.braking ? 2.8 : 0.12;
       }
 
-      // Volumetric headlight cones in sunset / night
+      // Volumetric headlight cones & warm emissive lenses in sunset / night
       const lightsOn = mood === "sunset" || mood === "night";
-      coneMat.opacity = mood === "night" ? 0.28 : 0.14;
+      coneMat.opacity = mood === "night" ? 0.34 : 0.2;
+      for (const lm of headlightLensMats) {
+        lm.emissiveIntensity = lightsOn ? 2.4 : 0.75;
+      }
       for (const cone of headlightCones) {
         cone.visible = lightsOn;
       }
@@ -385,6 +461,12 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
       const sm = alertSprite.material as THREE.SpriteMaterial;
       sm.map?.dispose();
       sm.dispose();
+      contactShadow.geometry.dispose();
+      const shadowMat = contactShadow.material as THREE.MeshBasicMaterial;
+      shadowMat.map?.dispose();
+      shadowMat.dispose();
+      haloGeom.dispose();
+      haloMat.dispose();
       wheelMat.dispose();
       hubMat.dispose();
       glassMat.dispose();

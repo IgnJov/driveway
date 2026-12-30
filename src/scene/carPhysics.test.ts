@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TripDetail } from "../types/ipc";
 import { sampleCarTelemetry } from "./carPhysics";
+import { createOvercookedCar } from "./overcookedCar";
 
 function makeTripDetail(overrides: Partial<TripDetail> = {}): TripDetail {
   return {
@@ -71,5 +72,32 @@ describe("carPhysics", () => {
     expect(lost.z).toBeCloseTo(lastValid.z, 3);
     // Must not jump to origin (0, 0) when last valid fix was at t=1.0
     expect(Math.hypot(lost.x, lost.z)).toBeGreaterThan(5);
+  });
+
+  it("test_overcooked_car_uses_diorama_scale_and_contact_shadow", () => {
+    const car = createOvercookedCar("van");
+    car.update(
+      {
+        x: 10,
+        z: -5,
+        headingRad: 0.4,
+        speedKmh: 30,
+        pitchRad: 0,
+        rollRad: 0.12,
+        bounceY: 0,
+        braking: false,
+        bumpAlert: false,
+        hasGps: true,
+      },
+      "night",
+      0.016,
+      1.0,
+    );
+
+    expect(car.group.scale.x).toBeGreaterThanOrEqual(1.6);
+    expect(car.group.getObjectByName("contact-shadow")).toBeDefined();
+    expect(car.group.getObjectByName("ground-halo")).toBeDefined();
+
+    car.dispose();
   });
 });
