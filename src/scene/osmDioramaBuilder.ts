@@ -32,17 +32,241 @@ function hash2d(a: number, b: number): number {
   return s - Math.floor(s);
 }
 
+const meadowTextureCache = new Map<LightingMood, THREE.CanvasTexture>();
+const facadeTextureCache = new Map<string, THREE.CanvasTexture>();
+let cachedLightPoolTexture: THREE.CanvasTexture | null = null;
+
+function createSafeCanvas(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext("2d");
+  } catch {
+    ctx = null;
+  }
+  return { canvas, ctx };
+}
+
+function hexToCss(hex: number): string {
+  return `#${hex.toString(16).padStart(6, "0")}`;
+}
+
+/**
+ * Creates (and caches) a subtle Overcooked patchwork grass/tile ground texture.
+ * Safe in jsdom environments where Canvas 2D context may return null.
+ */
+export function createMeadowGroundTexture(mood: LightingMood): THREE.CanvasTexture {
+  const cached = meadowTextureCache.get(mood);
+  if (cached) return cached;
+
+  const { canvas, ctx } = createSafeCanvas(256, 256);
+  if (ctx) {
+    const palettes: Record<
+      LightingMood,
+      { a: string; b: string; highlight: string; speck: string; line: string }
+    > = {
+      day: {
+        a: "#a8d994",
+        b: "#9fd18b",
+        highlight: "#b6e3a2",
+        speck: "rgba(92, 148, 72, 0.22)",
+        line: "rgba(255, 255, 255, 0.08)",
+      },
+      sunset: {
+        a: "#92b37e",
+        b: "#86a773",
+        highlight: "#a4c08d",
+        speck: "rgba(104, 118, 66, 0.24)",
+        line: "rgba(255, 224, 178, 0.08)",
+      },
+      night: {
+        a: "#304c5c",
+        b: "#2a4454",
+        highlight: "#3b5d70",
+        speck: "rgba(104, 152, 174, 0.16)",
+        line: "rgba(155, 195, 224, 0.06)",
+      },
+    };
+    const pal = palettes[mood];
+    const tileSize = 64;
+
+    ctx.fillStyle = pal.a;
+    ctx.fillRect(0, 0, 256, 256);
+
+    for (let y = 0; y < 4; y += 1) {
+      for (let x = 0; x < 4; x += 1) {
+        const isAlt = (x + y) % 2 === 1;
+        ctx.fillStyle = isAlt ? pal.b : pal.a;
+        ctx.fillRect(x * tileSize, y * tileSize, tileSize, tileSize);
+
+        // Subtle inner patchwork bevel
+        ctx.strokeStyle = pal.line;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x * tileSize + 1, y * tileSize + 1, tileSize - 2, tileSize - 2);
+      }
+    }
+
+    // Small decorative grass tufts / tabletop grain
+    for (let i = 0; i < 64; i += 1) {
+      const sx = hash2d(i * 3.1, 1.7) * 256;
+      const sy = hash2d(2.3, i * 4.7) * 256;
+      const r = 1.5 + hash2d(i, i * 2) * 2.5;
+      ctx.fillStyle = i % 3 === 0 ? pal.highlight : pal.speck;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  meadowTextureCache.set(mood, tex);
+  return tex;
+}
+
+/**
+ * Creates (and caches) a cozy facade texture with multi-pane lit windows in
+ * sunset/night moods and subtle pastel shutters in day mood.
+ */
+export function createFacadeWindowTexture(
+  wallHex: number,
+  mood: LightingMood,
+): THREE.CanvasTexture {
+  const key = `${wallHex.toString(16)}_${mood}`;
+  const cached = facadeTextureCache.get(key);
+  if (cached) return cached;
+
+  const { canvas, ctx } = createSafeCanvas(128, 128);
+  if (ctx) {
+    ctx.fillStyle = hexToCss(wallHex);
+    ctx.fillRect(0, 0, 128, 128);
+
+    // Subtle horizontal floor trim bands
+    const floorRows = 4;
+    const cols = 4;
+    const cellW = 128 / cols;
+    const cellH = 128 / floorRows;
+
+    for (let r = 0; r < floorRows; r += 1) {
+      ctx.fillStyle =
+        mood === "night" ? "rgba(18, 24, 42, 0.22)" : "rgba(120, 90, 70, 0.08)";
+      ctx.fillRect(0, r * cellH, 128, 2);
+
+      for (let c = 0; c < cols; c += 1) {
+        const seed = hash2d(c * 13 + wallHex % 97, r * 17 + wallHex % 53);
+        const wx = c * cellW + 7;
+        const wy = r * cellH + 7;
+        const ww = cellW - 14;
+        const wh = cellH - 13;
+
+        if (mood === "day") {
+          // Subtle pastel shutters flanking the window
+          ctx.fillStyle = seed > 0.5 ? "rgba(122, 166, 152, 0.55)" : "rgba(196, 134, 122, 0.45)";
+          ctx.fillRect(wx - 3.5, wy, 3, wh);
+          ctx.fillRect(wx + ww + 0.5, wy, 3, wh);
+
+          // Soft sky-tinted glass
+          ctx.fillStyle = seed > 0.35 ? "#8fb3c9" : "#a8cadb";
+          ctx.fillRect(wx, wy, ww, wh);
+          ctx.strokeStyle = "#fffaf0";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(wx, wy, ww, wh);
+        } else {
+          const isLit = seed > (mood === "night" ? 0.22 : 0.35);
+          if (isLit) {
+            ctx.fillStyle =
+              mood === "night"
+                ? seed > 0.65
+                  ? "#ffe28a"
+                  : "#ffca62"
+                : "#ffd479";
+          } else {
+            ctx.fillStyle = mood === "night" ? "#2e3a59" : "#56607d";
+          }
+          ctx.fillRect(wx, wy, ww, wh);
+
+          // Window frame & sill
+          ctx.strokeStyle = mood === "night" ? "#232a3d" : "#5c4338";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(wx, wy, ww, wh);
+        }
+
+        // Cross mullions (multi-pane look)
+        ctx.strokeStyle = mood === "day" ? "#fffaf0" : "#3a3236";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(wx + ww * 0.5, wy);
+        ctx.lineTo(wx + ww * 0.5, wy + wh);
+        ctx.moveTo(wx, wy + wh * 0.5);
+        ctx.lineTo(wx + ww, wy + wh * 0.5);
+        ctx.stroke();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(0.08, 0.08);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  facadeTextureCache.set(key, tex);
+  return tex;
+}
+
+function getLightPoolTexture(): THREE.CanvasTexture {
+  if (cachedLightPoolTexture) return cachedLightPoolTexture;
+
+  const { canvas, ctx } = createSafeCanvas(64, 64);
+  if (ctx) {
+    const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0, "rgba(255, 224, 138, 0.65)");
+    grad.addColorStop(0.45, "rgba(255, 200, 102, 0.25)");
+    grad.addColorStop(1, "rgba(255, 190, 90, 0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.userData.shared = true;
+  cachedLightPoolTexture = tex;
+  return tex;
+}
+
 function createWindowEmissiveMaterial(
   color: number,
   mood: LightingMood,
+  uvRepeat = 0.08,
 ): THREE.MeshStandardMaterial {
   const p = MOOD_PALETTES[mood];
+  const baseTex = createFacadeWindowTexture(color, mood);
+  let map = baseTex;
+  if (uvRepeat !== 0.08) {
+    // Fallback box geometry uses 0..1 UVs, so clone a view sharing the image
+    const clone = baseTex.clone();
+    clone.repeat.set(uvRepeat, uvRepeat);
+    clone.needsUpdate = true;
+    clone.userData.shared = false;
+    map = clone;
+  }
+
   return new THREE.MeshStandardMaterial({
-    color,
+    color: 0xffffff,
+    map,
     roughness: 0.72,
     metalness: 0.04,
     emissive: mood === "day" ? 0x000000 : p.windowEmissive,
-    emissiveIntensity: mood === "day" ? 0 : p.windowEmissiveIntensity * 0.28,
+    emissiveMap: mood === "day" ? null : map,
+    emissiveIntensity:
+      mood === "day" ? 0 : mood === "night" ? p.windowEmissiveIntensity * 0.55 : p.windowEmissiveIntensity * 0.4,
   });
 }
 
@@ -58,12 +282,180 @@ function polygonToShape(points: LocalPoint[]): THREE.Shape | null {
   return shape;
 }
 
+function buildRoadCenterline(
+  points: LocalPoint[],
+  y: number,
+  color: number,
+): THREE.Mesh | null {
+  const dashLen = 4.5;
+  const gapLen = 4.5;
+  const halfW = 0.22;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  let vertCount = 0;
+
+  let accum = 0;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.1) continue;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+    const nx = -uz;
+    const nz = ux;
+
+    let dist = 0;
+    while (dist < segLen) {
+      const cycle = (accum + dist) % (dashLen + gapLen);
+      if (cycle < dashLen) {
+        const take = Math.min(dashLen - cycle, segLen - dist);
+        if (take > 0.25) {
+          const sx = a.x + ux * dist;
+          const sz = a.z + uz * dist;
+          const ex = a.x + ux * (dist + take);
+          const ez = a.z + uz * (dist + take);
+
+          positions.push(sx + nx * halfW, y, sz + nz * halfW);
+          positions.push(sx - nx * halfW, y, sz - nz * halfW);
+          positions.push(ex + nx * halfW, y, ez + nz * halfW);
+          positions.push(ex - nx * halfW, y, ez - nz * halfW);
+
+          indices.push(vertCount, vertCount + 1, vertCount + 2);
+          indices.push(vertCount + 1, vertCount + 3, vertCount + 2);
+          vertCount += 4;
+        }
+        dist += Math.max(0.25, take);
+      } else {
+        dist += dashLen + gapLen - cycle;
+      }
+    }
+    accum += segLen;
+  }
+
+  if (vertCount === 0) return null;
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geom.setIndex(indices);
+  geom.computeVertexNormals();
+
+  const mat = new THREE.MeshBasicMaterial({
+    color,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.name = "road-centerline";
+  mesh.userData.isCenterline = true;
+  return mesh;
+}
+
+function buildStreetlampsForRoad(
+  points: LocalPoint[],
+  widthM: number,
+  mood: LightingMood,
+): THREE.Group[] {
+  const lamps: THREE.Group[] = [];
+  if (points.length < 2) return lamps;
+
+  const spacing = 45;
+  const curbOffset = widthM * 0.5 + 1.25;
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: 0x2f3542,
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+  const isLit = mood !== "day";
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: isLit ? 0xffe49e : 0xfaf0d7,
+    emissive: isLit ? 0xffc857 : 0x000000,
+    emissiveIntensity: mood === "night" ? 1.8 : mood === "sunset" ? 1.0 : 0.0,
+    roughness: 0.25,
+  });
+  const poolMat = isLit
+    ? new THREE.MeshBasicMaterial({
+        map: getLightPoolTexture(),
+        transparent: true,
+        opacity: mood === "night" ? 0.5 : 0.25,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      })
+    : null;
+
+  const poleGeom = new THREE.CylinderGeometry(0.14, 0.2, 5.2, 6);
+  const armGeom = new THREE.BoxGeometry(0.18, 0.16, 1.1);
+  const bulbGeom = new THREE.SphereGeometry(0.42, 8, 6);
+  const poolGeom = isLit ? new THREE.PlaneGeometry(9.0, 9.0) : null;
+
+  let accum = spacing * 0.5;
+  let lampIdx = 0;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 1) continue;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+    const nx = -uz;
+    const nz = ux;
+
+    let dist = 0;
+    while (accum + (segLen - dist) >= spacing) {
+      const step = spacing - accum;
+      dist += step;
+      accum = 0;
+
+      const side = lampIdx % 2 === 0 ? 1 : -1;
+      const lx = a.x + ux * dist + nx * curbOffset * side;
+      const lz = a.z + uz * dist + nz * curbOffset * side;
+
+      const lamp = new THREE.Group();
+      lamp.name = "streetlamp";
+      lamp.userData.isStreetlamp = true;
+      lamp.position.set(lx, 0, lz);
+      lamp.rotation.y = Math.atan2(-nx * side, -nz * side);
+
+      const pole = new THREE.Mesh(poleGeom, poleMat);
+      pole.position.y = 2.6;
+      pole.castShadow = true;
+      lamp.add(pole);
+
+      const arm = new THREE.Mesh(armGeom, poleMat);
+      arm.position.set(0, 5.1, 0.45);
+      lamp.add(arm);
+
+      const bulb = new THREE.Mesh(bulbGeom, bulbMat);
+      bulb.position.set(0, 4.9, 0.9);
+      lamp.add(bulb);
+
+      if (poolMat && poolGeom) {
+        const pool = new THREE.Mesh(poolGeom, poolMat);
+        pool.rotation.x = -Math.PI / 2;
+        pool.position.set(0, 0.14, 0.9);
+        lamp.add(pool);
+      }
+
+      lamps.push(lamp);
+      lampIdx += 1;
+    }
+    accum += segLen - dist;
+  }
+
+  return lamps;
+}
+
 function buildRoadRibbon(
   points: LocalPoint[],
   widthM: number,
   yOffset: number,
   color: number,
   borderColor?: number,
+  mood: LightingMood = "day",
 ): THREE.Group {
   const group = new THREE.Group();
   if (points.length < 2) return group;
@@ -113,6 +505,11 @@ function buildRoadRibbon(
   if (borderColor !== undefined) {
     group.add(makeStrip(widthM + 1.8, yOffset, borderColor));
     group.add(makeStrip(widthM, yOffset + 0.04, color));
+    if (widthM >= 6) {
+      const dashColor = mood === "night" ? 0xffe28a : 0xf6d56a;
+      const centerline = buildRoadCenterline(points, yOffset + 0.08, dashColor);
+      if (centerline) group.add(centerline);
+    }
   } else {
     group.add(makeStrip(widthM, yOffset, color));
   }
@@ -170,28 +567,6 @@ function distToPolyline(x: number, z: number, poly: LocalPoint[]): number {
   return minD;
 }
 
-function buildWindowStrip(
-  cx: number,
-  cz: number,
-  w: number,
-  d: number,
-  h: number,
-  mood: LightingMood,
-): THREE.Mesh | null {
-  if (mood === "day" || h < 5) return null;
-  const p = MOOD_PALETTES[mood];
-  const geom = new THREE.BoxGeometry(w * 1.03, 0.7, d * 1.03);
-  const mat = new THREE.MeshStandardMaterial({
-    color: p.windowEmissive,
-    emissive: p.windowEmissive,
-    emissiveIntensity: p.windowEmissiveIntensity,
-    roughness: 0.3,
-  });
-  const band = new THREE.Mesh(geom, mat);
-  band.position.set(cx, h * 0.58, cz);
-  return band;
-}
-
 function buildProceduralFallbackContent(
   group: THREE.Group,
   cell: OsmCellData,
@@ -214,7 +589,9 @@ function buildProceduralFallbackContent(
 
   // Subtle cream-bordered fallback track guide if no real roads are available
   if (routeLocal.length >= 2) {
-    group.add(buildRoadRibbon(routeLocal, 7.5, 0.08, 0x3b404e, 0xf5ebd6));
+    group.add(buildRoadRibbon(routeLocal, 7.5, 0.08, 0x3b404e, 0xf5ebd6, mood));
+    const lamps = buildStreetlampsForRoad(routeLocal, 7.5, mood);
+    for (const lamp of lamps) group.add(lamp);
   }
 
   // Deterministically scatter stylized buildings & trees >= 24 m from the GPS road buffer
@@ -246,23 +623,31 @@ function buildProceduralFallbackContent(
 
         const body = new THREE.Mesh(
           new THREE.BoxGeometry(w, h, d),
-          createWindowEmissiveMaterial(pal.wall, mood),
+          createWindowEmissiveMaterial(pal.wall, mood, 1),
         );
         body.position.set(x, h * 0.5, z);
         body.castShadow = true;
         body.receiveShadow = true;
         group.add(body);
 
-        const roof = new THREE.Mesh(
-          new THREE.BoxGeometry(w + 1.4, 1.3, d + 1.4),
-          new THREE.MeshStandardMaterial({ color: pal.roof, roughness: 0.65 }),
-        );
-        roof.position.set(x, h + 0.65, z);
-        roof.castShadow = true;
-        group.add(roof);
+        // Stepped Overcooked cornice + pitched pyramid roof
+        const roofMat = new THREE.MeshStandardMaterial({ color: pal.roof, roughness: 0.65 });
+        const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 1.4, 1.0, d + 1.4), roofMat);
+        cornice.position.set(x, h + 0.5, z);
+        cornice.castShadow = true;
+        group.add(cornice);
 
-        const winBand = buildWindowStrip(x, z, w, d, h, mood);
-        if (winBand) group.add(winBand);
+        const roofH = Math.min(6.5, Math.min(w, d) * 0.32);
+        const pitched = new THREE.Mesh(
+          new THREE.ConeGeometry(Math.max(w, d) * 0.62, roofH, 4),
+          roofMat,
+        );
+        pitched.rotation.y = Math.PI / 4;
+        pitched.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
+        pitched.position.set(x, h + 1.0 + roofH * 0.5, z);
+        pitched.castShadow = true;
+        group.add(pitched);
+
         placed += 1;
       } else {
         const tree = createLowPolyTree(1.2 + seed * 1.1, seed);
@@ -290,6 +675,7 @@ export function buildCellGroup(
   const group = new THREE.Group();
   group.name = `osm-cell-${cell.cellX}-${cell.cellY}`;
   group.userData.offlineFallback = cell.offlineFallback;
+  group.userData.popStartSec = -1;
 
   const isEmpty =
     cell.buildings.length === 0 &&
@@ -321,7 +707,7 @@ export function buildCellGroup(
         group.add(mesh);
       }
     } else if (localPts.length === 2) {
-      group.add(buildRoadRibbon(localPts, 8, 0.03, 0x3ec1c9));
+      group.add(buildRoadRibbon(localPts, 8, 0.03, 0x3ec1c9, undefined, mood));
     }
   }
 
@@ -363,16 +749,18 @@ export function buildCellGroup(
     }
   }
 
-  // Cream-bordered charcoal roads
+  // Cream-bordered charcoal roads with dashed centerlines & cozy streetlamps
   for (const road of cell.roads) {
     const localPts = road.points.map(([lat, lon]) =>
       projector.latLonToMeters(lat, lon),
     );
     const width = Math.max(4.5, Math.min(18, road.widthM || 7.5));
-    group.add(buildRoadRibbon(localPts, width, 0.08, 0x3b404e, 0xf5ebd6));
+    group.add(buildRoadRibbon(localPts, width, 0.08, 0x3b404e, 0xf5ebd6, mood));
+    const lamps = buildStreetlampsForRoad(localPts, width, mood);
+    for (const lamp of lamps) group.add(lamp);
   }
 
-  // Extruded Overcooked buildings across 6 warm palettes
+  // Extruded Overcooked buildings across 6 warm palettes with facade window textures
   const roofMats = OVERCOOKED_BUILDING_PALETTES.map(
     (pal) => new THREE.MeshStandardMaterial({ color: pal.roof, roughness: 0.68 }),
   );
@@ -403,12 +791,12 @@ export function buildCellGroup(
     wallMesh.receiveShadow = true;
     group.add(wallMesh);
 
-    // Pitched/stepped roof cap
+    // Pitched/stepped Overcooked roof cap
     const capGeom = new THREE.ExtrudeGeometry(shape, {
-      depth: 1.15,
+      depth: 1.0,
       bevelEnabled: true,
       bevelThickness: 0.45,
-      bevelSize: 0.45,
+      bevelSize: 0.55,
       bevelSegments: 1,
     });
     const roofMesh = new THREE.Mesh(capGeom, roofMats[palIdx]);
@@ -417,7 +805,8 @@ export function buildCellGroup(
     roofMesh.castShadow = true;
     group.add(roofMesh);
 
-    if (mood !== "day" && height >= 6) {
+    // Stepped upper crown for taller buildings
+    if (height >= 7) {
       let minX = Infinity;
       let maxX = -Infinity;
       let minZ = Infinity;
@@ -428,15 +817,21 @@ export function buildCellGroup(
         if (pt.z < minZ) minZ = pt.z;
         if (pt.z > maxZ) maxZ = pt.z;
       }
-      const winBand = buildWindowStrip(
-        (minX + maxX) * 0.5,
-        (minZ + maxZ) * 0.5,
-        maxX - minX,
-        maxZ - minZ,
-        height,
-        mood,
-      );
-      if (winBand) group.add(winBand);
+      const spanX = (maxX - minX) * 0.52;
+      const spanZ = (maxZ - minZ) * 0.52;
+      if (spanX >= 2.2 && spanZ >= 2.2) {
+        const crown = new THREE.Mesh(
+          new THREE.BoxGeometry(spanX, 1.35, spanZ),
+          roofMats[palIdx],
+        );
+        crown.position.set(
+          (minX + maxX) * 0.5,
+          height + 1.55,
+          (minZ + maxZ) * 0.5,
+        );
+        crown.castShadow = true;
+        group.add(crown);
+      }
     }
   }
 
@@ -445,8 +840,18 @@ export function buildCellGroup(
 
 /**
  * Recursively disposes geometries and materials inside a Three.js Object3D subtree.
+ * Leaves shared cached canvas textures (`userData.shared === true`) intact.
  */
 export function disposeObject3D(root: THREE.Object3D): void {
+  const disposeMat = (m: THREE.Material) => {
+    const std = m as THREE.MeshStandardMaterial;
+    if (std.map && !std.map.userData?.shared) std.map.dispose();
+    if (std.emissiveMap && std.emissiveMap !== std.map && !std.emissiveMap.userData?.shared) {
+      std.emissiveMap.dispose();
+    }
+    m.dispose();
+  };
+
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (mesh.geometry && typeof mesh.geometry.dispose === "function") {
@@ -454,9 +859,9 @@ export function disposeObject3D(root: THREE.Object3D): void {
     }
     const mat = mesh.material;
     if (Array.isArray(mat)) {
-      mat.forEach((m) => m.dispose());
+      mat.forEach(disposeMat);
     } else if (mat && typeof mat.dispose === "function") {
-      mat.dispose();
+      disposeMat(mat);
     }
   });
 }

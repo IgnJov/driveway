@@ -1,7 +1,13 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import type { OsmCellData } from "../types/ipc";
 import { resolveLightingMood } from "./lightingAndTiltShift";
-import { buildCellGroup, speedToRibbonColor } from "./osmDioramaBuilder";
+import {
+  buildCellGroup,
+  createFacadeWindowTexture,
+  createMeadowGroundTexture,
+  speedToRibbonColor,
+} from "./osmDioramaBuilder";
 import { createLocalProjector } from "./projection";
 
 describe("osmDioramaBuilder and lighting", () => {
@@ -39,5 +45,67 @@ describe("osmDioramaBuilder and lighting", () => {
     const group = buildCellGroup(cell, projector, fallbackRoutePts);
     expect(group.children.length).toBeGreaterThan(0);
     expect(group.userData.offlineFallback).toBe(true);
+  });
+
+  it("test_diorama_builds_curbed_roads_window_textures_and_streetlamps", () => {
+    const projector = createLocalProjector(-6.131, 106.69);
+    const cell: OsmCellData = {
+      cellX: Math.floor(106.69 / 0.00675),
+      cellY: Math.floor(-6.131 / 0.00675),
+      offlineFallback: false,
+      buildings: [
+        {
+          footprint: [
+            [-6.1312, 106.6901],
+            [-6.1312, 106.6903],
+            [-6.131, 106.6903],
+            [-6.131, 106.6901],
+          ],
+          heightM: 12,
+          paletteIdx: 0,
+        },
+      ],
+      roads: [
+        {
+          name: "Test Avenue",
+          class: "primary",
+          points: [
+            [-6.131, 106.69],
+            [-6.131, 106.6911], // ~120 m east-west
+          ],
+          widthM: 8,
+        },
+      ],
+      waters: [],
+      parks: [],
+    };
+
+    const group = buildCellGroup(cell, projector, [], "night");
+
+    let hasCenterline = false;
+    let streetlampCount = 0;
+    group.traverse((obj) => {
+      if (obj.userData.isCenterline === true && obj instanceof THREE.Mesh) {
+        hasCenterline = true;
+      }
+      if (obj.userData.isStreetlamp === true) {
+        streetlampCount += 1;
+      }
+    });
+
+    expect(hasCenterline).toBe(true);
+    expect(streetlampCount).toBeGreaterThanOrEqual(1);
+    expect(group.userData.popStartSec).toBe(-1);
+
+    const meadowTex = createMeadowGroundTexture("night");
+    expect(meadowTex).toBeInstanceOf(THREE.CanvasTexture);
+    expect(meadowTex.wrapS).toBe(THREE.RepeatWrapping);
+    expect(meadowTex.userData.shared).toBe(true);
+    expect(createMeadowGroundTexture("night")).toBe(meadowTex);
+
+    const facadeTex = createFacadeWindowTexture(0xffe6cc, "night");
+    expect(facadeTex).toBeInstanceOf(THREE.CanvasTexture);
+    expect(facadeTex.userData.shared).toBe(true);
+    expect(createFacadeWindowTexture(0xffe6cc, "night")).toBe(facadeTex);
   });
 });
