@@ -70,13 +70,19 @@ export function cellBounds(cellX: number, cellY: number): {
 }
 
 /**
- * Returns the 3×3 ring of 9 unique 750 m grid cells centered on (lat, lon).
+ * Returns the (2*radius+1)×(2*radius+1) ring of 750 m grid cells centered on (lat, lon).
+ * radius = 1 (default) returns 9 cells for full mode; radius = 0 returns 1 active cell for lite mode.
  */
-export function getCorridorCells(lat: number, lon: number): OsmCellKey[] {
+export function getCorridorCells(
+  lat: number,
+  lon: number,
+  radius = 1,
+): OsmCellKey[] {
   const center = latLonToCell(lat, lon);
+  const r = Math.max(0, Math.floor(radius));
   const cells: OsmCellKey[] = [];
-  for (let dx = -1; dx <= 1; dx += 1) {
-    for (let dy = -1; dy <= 1; dy += 1) {
+  for (let dx = -r; dx <= r; dx += 1) {
+    for (let dy = -r; dy <= r; dy += 1) {
       cells.push({
         cellX: center.cellX + dx,
         cellY: center.cellY + dy,

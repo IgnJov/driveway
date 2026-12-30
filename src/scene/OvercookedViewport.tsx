@@ -43,6 +43,7 @@ export interface OvercookedViewportProps {
   onSelectTrip: (tripId: string) => void;
   onCameraModeChange?: (mode: "isometric" | "arcade" | "overview") => void;
   onLightingMoodChange?: (mood: AppSettings["lightingMood"]) => void;
+  onMapQualityChange?: (q: "full" | "lite") => void;
 }
 
 /**
@@ -154,6 +155,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   onSelectTrip,
   onCameraModeChange,
   onLightingMoodChange,
+  onMapQualityChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
@@ -221,6 +223,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     activePinsGroup: THREE.Group | null;
     activeRibbonGroup: THREE.Group | null;
     currentMood: LightingMood;
+    mapQuality: "full" | "lite";
+    renderer: THREE.WebGLRenderer;
     lightingRig: ReturnType<typeof createLightingRig>;
   } | null>(null);
 
@@ -232,13 +236,17 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
+    const initialQuality: "full" | "lite" =
+      propsRef.current.settings.mapQuality === "lite" ? "lite" : "full";
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(
+      initialQuality === "lite" ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = initialQuality !== "lite";
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
 
@@ -304,6 +312,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       activePinsGroup: null,
       activeRibbonGroup: null,
       currentMood: initialMood,
+      mapQuality: initialQuality,
+      renderer,
       lightingRig,
     };
 
@@ -426,13 +436,16 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
     let rafId = 0;
     let lastTimeMs = performance.now();
+    let lastRenderMs = 0;
     let lastCellCheckMs = 0;
     let disposed = false;
 
     const triggerCorridorStream = (lat: number, lon: number) => {
       const world = worldRef.current;
       if (!world || !world.projector) return;
-      const cells = getCorridorCells(lat, lon);
+      const quality: "full" | "lite" =
+        propsRef.current.settings.mapQuality === "lite" ? "lite" : "full";
+      const cells = getCorridorCells(lat, lon, quality === "lite" ? 0 : 1);
       const fallbackRoutePts: [number, number][] = (
         propsRef.current.tripDetail?.summary.overviewPath ?? []
       ).map(([la, lo]) => [la, lo]);
@@ -463,6 +476,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
               w.projector,
               fallbackRoutePts,
               w.currentMood,
+              w.mapQuality,
             );
             cellGroup.userData.cellKey = key;
             cellGroup.userData.popStartSec = -1;
@@ -506,6 +520,12 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
     const animate = (nowMs: number) => {
       rafId = requestAnimationFrame(animate);
+      const isLite = propsRef.current.settings.mapQuality === "lite";
+      if (isLite && nowMs - lastRenderMs < 33) {
+        return;
+      }
+      lastRenderMs = nowMs;
+
       const dtSec = Math.min(0.1, (nowMs - lastTimeMs) / 1000);
       lastTimeMs = nowMs;
       const elapsedSec = nowMs / 1000;
@@ -673,7 +693,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         camera.lookAt(lookTarget);
       }
 
-      if (cfg.tiltShiftEnabled) {
+      if (cfg.tiltShiftEnabled && !isLite) {
         postRig.composer.render();
       } else {
         renderer.render(scene, camera);
@@ -776,6 +796,54 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       triggerCorridorStreamRef.current?.(anchor.lat, anchor.lon);
     }
   }, [tripDetail]);
+
+  // Rebuild loaded cell meshes & renderer quality settings when mapQuality toggles
+  useEffect(() => {
+    const world = worldRef.current;
+    if (!world) return;
+
+    const nextQuality: "full" | "lite" =
+      settings.mapQuality === "lite" ? "lite" : "full";
+    if (nextQuality === world.mapQuality) return;
+    world.mapQuality = nextQuality;
+
+    world.renderer.setPixelRatio(
+      nextQuality === "lite" ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
+    world.renderer.shadowMap.enabled = nextQuality !== "lite";
+    world.renderer.shadowMap.needsUpdate = true;
+
+    disposeObject3D(world.cellsGroup);
+    world.cellsGroup.clear();
+
+    if (world.projector) {
+      const fallbackRoutePts: [number, number][] = (
+        propsRef.current.tripDetail?.summary.overviewPath ?? []
+      ).map(([la, lo]) => [la, lo]);
+
+      for (const [key, entry] of world.loadedCells.entries()) {
+        const cellGroup = buildCellGroup(
+          entry.data,
+          world.projector,
+          fallbackRoutePts,
+          world.currentMood,
+          nextQuality,
+        );
+        cellGroup.userData.cellKey = key;
+        cellGroup.userData.popStartSec = -1;
+        cellGroup.userData.popDone = true;
+        cellGroup.scale.y = 1;
+        world.cellsGroup.add(cellGroup);
+      }
+    }
+
+    if (nextQuality === "full") {
+      const anchor = getInitialStreamAnchor(propsRef.current.tripDetail);
+      if (anchor) {
+        triggerCorridorStreamRef.current?.(anchor.lat, anchor.lon);
+      }
+    }
+  }, [settings.mapQuality]);
 
   // Rebuild World Overview regional board when trips list or active trip changes
   useEffect(() => {
@@ -891,6 +959,36 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             {activeLightingLabel}
           </button>
         )}
+
+        <div className="flex items-center rounded-full bg-slate-900/80 p-0.5 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg">
+          {(
+            [
+              { id: "full", label: "Full" },
+              { id: "lite", label: "Lite" },
+            ] as const
+          ).map((q) => {
+            const active = (settings.mapQuality ?? "full") === q.id;
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => onMapQualityChange?.(q.id)}
+                title={
+                  q.id === "lite"
+                    ? "Lite 3D mode (flat footprints, 30 fps, 1 cell)"
+                    : "Full 3D diorama mode"
+                }
+                className={`rounded-full px-2 py-0.5 transition ${
+                  active
+                    ? "bg-emerald-400 text-slate-950 shadow-sm"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                {q.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Overview hint badge */}

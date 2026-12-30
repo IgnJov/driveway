@@ -611,7 +611,9 @@ function buildProceduralFallbackContent(
   projector: LocalProjector,
   fallbackRoutePts: [number, number][],
   mood: LightingMood,
+  quality: "full" | "lite" = "full",
 ): void {
+  const isLite = quality === "lite";
   const bounds = cellBounds(cell.cellX, cell.cellY);
   const sw = projector.latLonToMeters(bounds.south, bounds.west);
   const ne = projector.latLonToMeters(bounds.north, bounds.east);
@@ -628,9 +630,17 @@ function buildProceduralFallbackContent(
   // Subtle cream-bordered fallback track guide if no real roads are available
   if (routeLocal.length >= 2) {
     group.add(buildRoadRibbon(routeLocal, 7.5, 0.08, 0x3b404e, 0xf5ebd6, mood));
-    const lamps = buildStreetlampsForRoad(routeLocal, 7.5, mood);
-    for (const lamp of lamps) group.add(lamp);
+    if (!isLite) {
+      const lamps = buildStreetlampsForRoad(routeLocal, 7.5, mood);
+      for (const lamp of lamps) group.add(lamp);
+    }
   }
+
+  const liteMats = isLite
+    ? OVERCOOKED_BUILDING_PALETTES.map(
+        (pal) => new THREE.MeshBasicMaterial({ color: pal.wall, side: THREE.DoubleSide }),
+      )
+    : null;
 
   // Deterministically scatter stylized buildings & trees >= 24 m from the GPS road buffer
   const cols = 6;
@@ -657,6 +667,31 @@ function buildProceduralFallbackContent(
         const pal = OVERCOOKED_BUILDING_PALETTES[palIdx];
         const w = 14 + seed * 16;
         const d = 14 + hash2d(gx + 3, gz + 7) * 16;
+
+        if (isLite && liteMats) {
+          const hw = w * 0.5;
+          const hd = d * 0.5;
+          const shape = polygonToShape([
+            { x: x - hw, z: z - hd },
+            { x: x + hw, z: z - hd },
+            { x: x + hw, z: z + hd },
+            { x: x - hw, z: z + hd },
+          ]);
+          if (shape) {
+            const flatMesh = new THREE.Mesh(
+              new THREE.ShapeGeometry(shape),
+              liteMats[palIdx],
+            );
+            flatMesh.rotation.x = -Math.PI / 2;
+            flatMesh.position.y = 0.12;
+            flatMesh.castShadow = false;
+            flatMesh.userData.isBuildingFootprint = true;
+            group.add(flatMesh);
+            placed += 1;
+          }
+          continue;
+        }
+
         const h = 7 + seed * 14;
 
         const body = new THREE.Mesh(
@@ -687,7 +722,7 @@ function buildProceduralFallbackContent(
         group.add(pitched);
 
         placed += 1;
-      } else {
+      } else if (!isLite) {
         const tree = createLowPolyTree(1.2 + seed * 1.1, seed);
         tree.position.set(x, 0, z);
         group.add(tree);
@@ -703,17 +738,22 @@ function buildProceduralFallbackContent(
  * Builds a Three.js Group for a single 750 m × 750 m OSM cell.
  * When `offlineFallback` is true (or cell has no buildings/roads), generates
  * deterministic stylized Overcooked blocks and trees cleanly outside the road buffer.
+ * When `quality === "lite"`, renders flat pastel building footprints and skips
+ * streetlamps, park trees, extrusions, bevels, shadows, and facade window textures.
  */
 export function buildCellGroup(
   cell: OsmCellData,
   projector: LocalProjector,
   fallbackRoutePts: [number, number][] = [],
   mood: LightingMood = "day",
+  quality: "full" | "lite" = "full",
 ): THREE.Group {
+  const isLite = quality === "lite";
   const group = new THREE.Group();
   group.name = `osm-cell-${cell.cellX}-${cell.cellY}`;
   group.userData.offlineFallback = cell.offlineFallback;
   group.userData.popStartSec = -1;
+  group.userData.quality = quality;
 
   const isEmpty =
     cell.buildings.length === 0 &&
@@ -722,17 +762,19 @@ export function buildCellGroup(
     cell.parks.length === 0;
 
   if (cell.offlineFallback || isEmpty) {
-    buildProceduralFallbackContent(group, cell, projector, fallbackRoutePts, mood);
+    buildProceduralFallbackContent(group, cell, projector, fallbackRoutePts, mood, quality);
     return group;
   }
 
   // Water canals (stylized teal)
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: 0x3ec1c9,
-    roughness: 0.25,
-    metalness: 0.15,
-    side: THREE.DoubleSide,
-  });
+  const waterMat = isLite
+    ? new THREE.MeshBasicMaterial({ color: 0x3ec1c9, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({
+        color: 0x3ec1c9,
+        roughness: 0.25,
+        metalness: 0.15,
+        side: THREE.DoubleSide,
+      });
   for (const ring of cell.waters) {
     const localPts = ring.map(([lat, lon]) => projector.latLonToMeters(lat, lon));
     if (localPts.length >= 3) {
@@ -749,12 +791,14 @@ export function buildCellGroup(
     }
   }
 
-  // Parks with puffy low-poly trees
-  const parkMat = new THREE.MeshStandardMaterial({
-    color: 0x78c679,
-    roughness: 0.88,
-    side: THREE.DoubleSide,
-  });
+  // Parks with puffy low-poly trees (flat ShapeGeometry only in lite mode)
+  const parkMat = isLite
+    ? new THREE.MeshBasicMaterial({ color: 0x78c679, side: THREE.DoubleSide })
+    : new THREE.MeshStandardMaterial({
+        color: 0x78c679,
+        roughness: 0.88,
+        side: THREE.DoubleSide,
+      });
   for (let pIdx = 0; pIdx < cell.parks.length; pIdx += 1) {
     const ring = cell.parks[pIdx];
     const localPts = ring.map(([lat, lon]) => projector.latLonToMeters(lat, lon));
@@ -764,8 +808,10 @@ export function buildCellGroup(
     const mesh = new THREE.Mesh(geom, parkMat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = 0.05;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = !isLite;
     group.add(mesh);
+
+    if (isLite) continue;
 
     // Scatter up to 6 trees inside the park bounding area
     let sumX = 0;
@@ -787,7 +833,7 @@ export function buildCellGroup(
     }
   }
 
-  // Cream-bordered charcoal roads with dashed centerlines & cozy streetlamps
+  // Cream-bordered charcoal roads with dashed centerlines (& cozy streetlamps in full mode)
   const routeLocal = fallbackRoutePts.map(([lat, lon]) =>
     projector.latLonToMeters(lat, lon),
   );
@@ -799,15 +845,43 @@ export function buildCellGroup(
   for (let rIdx = 0; rIdx < projectedRoads.length; rIdx += 1) {
     const { pts, width } = projectedRoads[rIdx];
     group.add(buildRoadRibbon(pts, width, 0.08, 0x3b404e, 0xf5ebd6, mood));
-    const lamps = buildStreetlampsForRoad(
-      pts,
-      width,
-      mood,
-      rIdx,
-      projectedRoads,
-      routeLocal,
+    if (!isLite) {
+      const lamps = buildStreetlampsForRoad(
+        pts,
+        width,
+        mood,
+        rIdx,
+        projectedRoads,
+        routeLocal,
+      );
+      for (const lamp of lamps) group.add(lamp);
+    }
+  }
+
+  if (isLite) {
+    // Flat pastel building footprints using 6 shared MeshBasicMaterials (zero extrusions/shadows/textures)
+    const liteMats = OVERCOOKED_BUILDING_PALETTES.map(
+      (pal) => new THREE.MeshBasicMaterial({ color: pal.wall, side: THREE.DoubleSide }),
     );
-    for (const lamp of lamps) group.add(lamp);
+    for (let i = 0; i < cell.buildings.length; i += 1) {
+      const b = cell.buildings[i];
+      if (b.footprint.length < 3) continue;
+      const localPts = b.footprint.map(([lat, lon]) =>
+        projector.latLonToMeters(lat, lon),
+      );
+      const shape = polygonToShape(localPts);
+      if (!shape) continue;
+
+      const palIdx = Math.abs(b.paletteIdx) % OVERCOOKED_BUILDING_PALETTES.length;
+      const geom = new THREE.ShapeGeometry(shape);
+      const mesh = new THREE.Mesh(geom, liteMats[palIdx]);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.12;
+      mesh.castShadow = false;
+      mesh.userData.isBuildingFootprint = true;
+      group.add(mesh);
+    }
+    return group;
   }
 
   // Extruded Overcooked buildings across 6 warm palettes with facade window textures

@@ -8,7 +8,7 @@ import {
   createMeadowGroundTexture,
   speedToRibbonColor,
 } from "./osmDioramaBuilder";
-import { createLocalProjector } from "./projection";
+import { createLocalProjector, getCorridorCells } from "./projection";
 
 describe("osmDioramaBuilder and lighting", () => {
   it("test_speed_ribbon_color_ramp_and_lighting_hours", () => {
@@ -107,5 +107,78 @@ describe("osmDioramaBuilder and lighting", () => {
     expect(facadeTex).toBeInstanceOf(THREE.CanvasTexture);
     expect(facadeTex.userData.shared).toBe(true);
     expect(createFacadeWindowTexture(0xffe6cc, "night")).toBe(facadeTex);
+  });
+
+  it("test_diorama_lite_mode_skips_heavy_props", () => {
+    const projector = createLocalProjector(-6.131, 106.69);
+    const cell: OsmCellData = {
+      cellX: Math.floor(106.69 / 0.00675),
+      cellY: Math.floor(-6.131 / 0.00675),
+      offlineFallback: false,
+      buildings: [
+        {
+          footprint: [
+            [-6.1312, 106.6901],
+            [-6.1312, 106.6903],
+            [-6.131, 106.6903],
+            [-6.131, 106.6901],
+          ],
+          heightM: 12,
+          paletteIdx: 0,
+        },
+      ],
+      roads: [
+        {
+          name: "Test Avenue",
+          class: "primary",
+          points: [
+            [-6.131, 106.69],
+            [-6.131, 106.6911],
+          ],
+          widthM: 8,
+        },
+      ],
+      waters: [],
+      parks: [
+        [
+          [-6.1315, 106.6904],
+          [-6.1315, 106.6906],
+          [-6.1313, 106.6906],
+          [-6.1313, 106.6904],
+        ],
+      ],
+    };
+
+    const group = buildCellGroup(cell, projector, [], "night", "lite");
+
+    let streetlampCount = 0;
+    let extrudeCount = 0;
+    let flatBuildingCount = 0;
+
+    group.traverse((obj) => {
+      if (obj.userData.isStreetlamp === true) {
+        streetlampCount += 1;
+      }
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry instanceof THREE.ExtrudeGeometry) {
+          extrudeCount += 1;
+        }
+        if (
+          obj.userData.isBuildingFootprint === true &&
+          obj.geometry instanceof THREE.ShapeGeometry
+        ) {
+          flatBuildingCount += 1;
+        }
+      }
+    });
+
+    expect(streetlampCount).toBe(0);
+    expect(extrudeCount).toBe(0);
+    expect(flatBuildingCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("test_corridor_cells_radius_zero_returns_single_cell", () => {
+    expect(getCorridorCells(-6.13, 106.69, 0).length).toBe(1);
+    expect(getCorridorCells(-6.13, 106.69, 1).length).toBe(9);
   });
 });
