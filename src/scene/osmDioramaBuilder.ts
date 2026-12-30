@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { OsmCellData } from "../types/ipc";
+import type { OsmCellData, OsmRoad } from "../types/ipc";
 import { MOOD_PALETTES, type LightingMood } from "./lightingAndTiltShift";
 import { cellBounds, type LocalPoint, type LocalProjector } from "./projection";
 
@@ -487,6 +487,30 @@ function buildStreetlampsForRoad(
   return lamps;
 }
 
+/**
+ * Computes Y elevation for a road ribbon based on class, layer, bridge, and tunnel flags.
+ * - Tunnel / underpass: 0.03
+ * - Motorway / bridge / positive layer: 0.18 + min(3, max(0, layer)) * 0.04
+ * - Surface road (default): 0.08
+ */
+export function computeRoadElevationY(
+  road: Pick<OsmRoad, "class" | "layer" | "isBridge" | "isTunnel">,
+): number {
+  const layer = road.layer ?? 0;
+  if (road.isTunnel || layer < 0) {
+    return 0.03;
+  }
+  if (
+    road.class === "motorway" ||
+    road.class === "motorway_link" ||
+    road.isBridge ||
+    layer > 0
+  ) {
+    return 0.18 + Math.min(3, Math.max(0, layer)) * 0.04;
+  }
+  return 0.08;
+}
+
 function buildRoadRibbon(
   points: LocalPoint[],
   widthM: number,
@@ -494,6 +518,8 @@ function buildRoadRibbon(
   color: number,
   borderColor?: number,
   mood: LightingMood = "day",
+  dashColor?: number,
+  omitCenterline = false,
 ): THREE.Group {
   const group = new THREE.Group();
   if (points.length < 2) return group;
@@ -543,9 +569,9 @@ function buildRoadRibbon(
   if (borderColor !== undefined) {
     group.add(makeStrip(widthM + 1.8, yOffset, borderColor));
     group.add(makeStrip(widthM, yOffset + 0.04, color));
-    if (widthM >= 6) {
-      const dashColor = mood === "night" ? 0xffe28a : 0xf6d56a;
-      const centerline = buildRoadCenterline(points, yOffset + 0.08, dashColor);
+    if (widthM >= 6 && !omitCenterline) {
+      const resolvedDashColor = dashColor ?? (mood === "night" ? 0xffe28a : 0xf6d56a);
+      const centerline = buildRoadCenterline(points, yOffset + 0.08, resolvedDashColor);
       if (centerline) group.add(centerline);
     }
   } else {
@@ -840,21 +866,51 @@ export function buildCellGroup(
   const projectedRoads = cell.roads.map((road) => ({
     pts: road.points.map(([lat, lon]) => projector.latLonToMeters(lat, lon)),
     width: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
+    y: computeRoadElevationY(road),
+    road,
   }));
 
   for (let rIdx = 0; rIdx < projectedRoads.length; rIdx += 1) {
-    const { pts, width } = projectedRoads[rIdx];
-    group.add(buildRoadRibbon(pts, width, 0.08, 0x3b404e, 0xf5ebd6, mood));
-    if (!isLite) {
-      const lamps = buildStreetlampsForRoad(
-        pts,
-        width,
-        mood,
-        rIdx,
-        projectedRoads,
-        routeLocal,
-      );
-      for (const lamp of lamps) group.add(lamp);
+    const { pts, width, y, road } = projectedRoads[rIdx];
+    if (y <= 0.04) {
+      const ribbon = buildRoadRibbon(pts, width, y, 0x252a36, undefined, mood, undefined, true);
+      ribbon.userData.roadElevationY = y;
+      ribbon.userData.roadClass = road.class;
+      ribbon.userData.isTunnel = true;
+      group.add(ribbon);
+    } else if (y >= 0.18) {
+      const ribbon = buildRoadRibbon(pts, width, y, 0x323846, 0x8c96a8, mood, 0xdce4f0, false);
+      ribbon.userData.roadElevationY = y;
+      ribbon.userData.roadClass = road.class;
+      ribbon.userData.isBridge = Boolean(road.isBridge);
+      group.add(ribbon);
+      if (!isLite) {
+        const lamps = buildStreetlampsForRoad(
+          pts,
+          width,
+          mood,
+          rIdx,
+          projectedRoads,
+          routeLocal,
+        );
+        for (const lamp of lamps) group.add(lamp);
+      }
+    } else {
+      const ribbon = buildRoadRibbon(pts, width, y, 0x3b404e, 0xf5ebd6, mood);
+      ribbon.userData.roadElevationY = y;
+      ribbon.userData.roadClass = road.class;
+      group.add(ribbon);
+      if (!isLite) {
+        const lamps = buildStreetlampsForRoad(
+          pts,
+          width,
+          mood,
+          rIdx,
+          projectedRoads,
+          routeLocal,
+        );
+        for (const lamp of lamps) group.add(lamp);
+      }
     }
   }
 

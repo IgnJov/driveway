@@ -61,4 +61,39 @@ describe("roadSnap", () => {
 
     expect(Math.abs(offset.x)).toBeLessThan(0.1);
   });
+
+  it("test_road_snap_prefers_motorway_over_frontage_at_highway_speed", () => {
+    const roads: ProjectedRoad[] = [
+      {
+        widthM: 8,
+        roadClass: "trunk",
+        points: [
+          { x: 50, z: 3 },
+          { x: -50, z: 3 },
+        ],
+      },
+      {
+        widthM: 12,
+        roadClass: "motorway",
+        points: [
+          { x: 50, z: -6 },
+          { x: -50, z: -6 },
+        ],
+      },
+    ];
+
+    // Car at (0, 0) moving West (-PI/2) at 74 km/h
+    let offset = { x: 0, z: 0 };
+    for (let i = 0; i < 20; i += 1) {
+      offset = computeSmoothedRoadSnap(
+        { x: 0, z: 0, headingRad: -Math.PI / 2, hasGps: true, speedKmh: 74 },
+        roads,
+        offset,
+        0.1,
+      );
+    }
+
+    // Should pull toward motorway at z = -6 (negative Z), not trunk frontage at z = 3
+    expect(offset.z).toBeLessThan(-5.5);
+  });
 });

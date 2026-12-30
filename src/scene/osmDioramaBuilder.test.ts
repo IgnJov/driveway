@@ -4,6 +4,7 @@ import type { OsmCellData } from "../types/ipc";
 import { resolveLightingMood } from "./lightingAndTiltShift";
 import {
   buildCellGroup,
+  computeRoadElevationY,
   createFacadeWindowTexture,
   createMeadowGroundTexture,
   speedToRibbonColor,
@@ -175,6 +176,82 @@ describe("osmDioramaBuilder and lighting", () => {
     expect(streetlampCount).toBe(0);
     expect(extrudeCount).toBe(0);
     expect(flatBuildingCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("test_diorama_elevates_motorway_above_tunnel_and_omits_tunnel_centerline", () => {
+    const projector = createLocalProjector(-6.131, 106.69);
+    const cell: OsmCellData = {
+      cellX: Math.floor(106.69 / 0.00675),
+      cellY: Math.floor(-6.131 / 0.00675),
+      offlineFallback: false,
+      buildings: [],
+      roads: [
+        {
+          name: "Tol Elevated",
+          class: "motorway",
+          points: [
+            [-6.131, 106.69],
+            [-6.131, 106.6911],
+          ],
+          widthM: 12,
+          layer: 1,
+          isBridge: true,
+        },
+        {
+          name: "Underpass Jalan",
+          class: "primary",
+          points: [
+            [-6.131, 106.69],
+            [-6.131, 106.6911],
+          ],
+          widthM: 10,
+          layer: -1,
+          isTunnel: true,
+        },
+      ],
+      waters: [],
+      parks: [],
+    };
+
+    expect(computeRoadElevationY(cell.roads[0])).toBeCloseTo(0.22, 5);
+    expect(computeRoadElevationY(cell.roads[1])).toBeCloseTo(0.03, 5);
+    expect(computeRoadElevationY({ class: "primary" })).toBeCloseTo(0.08, 5);
+
+    const group = buildCellGroup(cell, projector, [], "day");
+    const roadGroups = group.children.filter(
+      (child) => typeof child.userData.roadElevationY === "number",
+    );
+    expect(roadGroups).toHaveLength(2);
+
+    const motorwayGroup = roadGroups.find((g) => g.userData.roadClass === "motorway")!;
+    const tunnelGroup = roadGroups.find((g) => g.userData.isTunnel === true)!;
+
+    const getFirstMeshY = (obj: THREE.Object3D): number => {
+      let found = NaN;
+      obj.traverse((node) => {
+        if (!Number.isNaN(found)) return;
+        if (node instanceof THREE.Mesh) {
+          const pos = node.geometry.getAttribute("position");
+          if (pos && pos.count > 0) {
+            found = pos.getY(0);
+          }
+        }
+      });
+      return found;
+    };
+
+    const motorwayY = getFirstMeshY(motorwayGroup);
+    const tunnelY = getFirstMeshY(tunnelGroup);
+    expect(motorwayY).toBeGreaterThan(0.08);
+    expect(tunnelY).toBeLessThan(0.08);
+
+    let tunnelHasCenterline = false;
+    tunnelGroup.traverse((node) => {
+      if (node.userData.isCenterline === true) {
+        tunnelHasCenterline = true;
+      }
+    });
+    expect(tunnelHasCenterline).toBe(false);
   });
 
   it("test_corridor_cells_radius_zero_returns_single_cell", () => {

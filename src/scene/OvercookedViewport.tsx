@@ -492,6 +492,9 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
                       w.projector!.latLonToMeters(rLat, rLon),
                     ),
                     widthM: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
+                    roadClass: road.class,
+                    isTunnel: road.isTunnel,
+                    layer: road.layer,
                   });
                 }
               }
@@ -779,6 +782,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     world.projector = projector;
 
     const ribbon = buildActiveRouteRibbon(tripDetail, projector);
+    ribbon.position.y = 0.10;
     world.activeRibbonGroup = ribbon;
     world.activeGroup.add(ribbon);
 

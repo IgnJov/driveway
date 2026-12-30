@@ -4,6 +4,9 @@ import type { LocalPoint } from "./projection";
 export interface ProjectedRoad {
   points: LocalPoint[];
   widthM: number;
+  roadClass?: string;
+  isTunnel?: boolean;
+  layer?: number;
 }
 
 export interface SnapOffset {
@@ -20,7 +23,7 @@ const MIN_HEADING_COS = 0.65; // ~49 deg alignment tolerance (bi-directional)
  * the Overcooked car riding cleanly on the road instead of hitting medians/adjacent lanes.
  */
 export function computeSmoothedRoadSnap(
-  pose: Pick<CarPoseState, "x" | "z" | "headingRad" | "hasGps">,
+  pose: Pick<CarPoseState, "x" | "z" | "headingRad" | "hasGps"> & { speedKmh?: number },
   roads: ProjectedRoad[],
   prevOffset: SnapOffset,
   dtSec: number,
@@ -67,7 +70,19 @@ export function computeSmoothedRoadSnap(
 
         if (dist > MAX_SNAP_DIST_M) continue;
 
-        const score = dist + (1 - align) * 8;
+        let score = dist + (1 - align) * 8;
+        if ((pose.speedKmh ?? 0) >= 50) {
+          if (road.roadClass === "motorway" || road.roadClass === "motorway_link") {
+            score -= 5.0;
+          } else if (
+            road.isTunnel ||
+            road.roadClass === "residential" ||
+            road.roadClass === "service" ||
+            road.roadClass === "living_street"
+          ) {
+            score += 8.0;
+          }
+        }
         if (score < bestScore) {
           bestScore = score;
           bestDx = dx;
