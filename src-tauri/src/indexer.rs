@@ -167,10 +167,11 @@ fn interpolate_gps_at(valid_gps: &[&GpsSample], t_sec: f64) -> Option<(f64, f64)
     Some((a.lat + (b.lat - a.lat) * frac, a.lon + (b.lon - a.lon) * frac))
 }
 
-fn collect_rear_map(rear_dir: &Path) -> HashMap<String, String> {
-    let mut map = HashMap::new();
+fn collect_rear_entries(rear_dir: &Path) -> (HashMap<String, String>, Vec<(i64, String)>) {
+    let mut exact = HashMap::new();
+    let mut by_epoch = Vec::new();
     let Ok(entries) = fs::read_dir(rear_dir) else {
-        return map;
+        return (exact, by_epoch);
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -190,12 +191,40 @@ fn collect_rear_map(rear_dir: &Path) -> HashMap<String, String> {
             let rel = format!("200video/rear/{name}");
             // Prefer exact *_A.mp4 suffix if a duplicate prefix ever exists.
             let is_a = name.to_ascii_lowercase().ends_with("_a.mp4");
-            if is_a || !map.contains_key(&prefix) {
-                map.insert(prefix, rel);
+            if is_a || !exact.contains_key(&prefix) {
+                exact.insert(prefix.clone(), rel.clone());
+            }
+            if let Some(dt) = parse_prefix_dt(&prefix) {
+                by_epoch.push((dt.and_utc().timestamp(), rel));
             }
         }
     }
-    map
+    by_epoch.sort_by_key(|(epoch, _)| *epoch);
+    (exact, by_epoch)
+}
+
+fn match_rear_rel_path(
+    prefix: &str,
+    start_epoch: i64,
+    exact: &HashMap<String, String>,
+    by_epoch: &[(i64, String)],
+) -> Option<String> {
+    if let Some(hit) = exact.get(prefix) {
+        return Some(hit.clone());
+    }
+    // DDPAI rear clips can skew by 1-2s from the front clip timestamp.
+    by_epoch
+        .iter()
+        .filter_map(|(ep, rel)| {
+            let diff = (ep - start_epoch).abs();
+            if diff <= 3 {
+                Some((diff, rel))
+            } else {
+                None
+            }
+        })
+        .min_by_key(|(diff, _)| *diff)
+        .map(|(_, rel)| rel.clone())
 }
 
 fn load_all_gpx_entries(dcim_root: &Path) -> Vec<RawGpxEntry> {
@@ -344,7 +373,7 @@ pub fn index_dcim(
         ));
     }
 
-    let rear_map = collect_rear_map(&dcim_root.join("200video").join("rear"));
+    let (rear_exact, rear_by_epoch) = collect_rear_entries(&dcim_root.join("200video").join("rear"));
 
     let mut raw_clips = Vec::new();
     let entries = fs::read_dir(&front_dir)
@@ -372,7 +401,7 @@ pub fn index_dcim(
             continue;
         };
         let start_epoch = start_dt.and_utc().timestamp();
-        let rear_rel_path = rear_map.get(&prefix).cloned();
+        let rear_rel_path = match_rear_rel_path(&prefix, start_epoch, &rear_exact, &rear_by_epoch);
         raw_clips.push(RawClip {
             prefix,
             start_dt,

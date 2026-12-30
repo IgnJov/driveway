@@ -137,10 +137,12 @@ export class DualPlayerEngine {
         this.rearEnabled &&
         !this.rearPausedForSpeed;
       if (!isActiveFront && !isActiveRear) return;
+      const mediaErr = (video as unknown as { error?: { code?: number; message?: string } | null }).error;
+      // Clearing an idle <video> slot in WebView2 fires an async empty-src error; ignore it.
+      if (mediaErr?.message?.includes('Empty src attribute')) return;
       if (!video.src) return;
 
       this.mediaDisconnected = true;
-      const mediaErr = (video as unknown as { error?: { code?: number; message?: string } | null }).error;
       const detailMsg = mediaErr?.message || (mediaErr?.code ? `code ${mediaErr.code}` : '');
       this.errorMessage = detailMsg
         ? `Video stream failed (${detailMsg}). Check SD card and FFmpeg.`
@@ -221,13 +223,19 @@ export class DualPlayerEngine {
     video.load();
   }
 
+  private clearVideoElement(video: VideoLike): void {
+    video.pause();
+    const domVideo = video as unknown as { removeAttribute?: (name: string) => void };
+    if (typeof domVideo.removeAttribute === 'function') {
+      domVideo.removeAttribute('src');
+    } else {
+      video.src = '';
+    }
+  }
+
   private clearStandbySlots(): void {
-    const standbyFront = this.getStandbyFront();
-    standbyFront.pause();
-    standbyFront.src = '';
-    const standbyRear = this.getStandbyRear();
-    standbyRear.pause();
-    standbyRear.src = '';
+    this.clearVideoElement(this.getStandbyFront());
+    this.clearVideoElement(this.getStandbyRear());
     this.preloadedClipIndex = null;
   }
 
@@ -303,11 +311,11 @@ export class DualPlayerEngine {
     this.errorMessage = null;
     this.preloadedClipIndex = null;
 
-    // Clear standby buffers
-    this.slots.frontB.src = '';
-    this.slots.rearB.src = '';
-    this.slots.frontA.src = '';
-    this.slots.rearA.src = '';
+    // Clear standby and active buffers safely without triggering empty-src errors
+    this.clearVideoElement(this.slots.frontB);
+    this.clearVideoElement(this.slots.rearB);
+    this.clearVideoElement(this.slots.frontA);
+    this.clearVideoElement(this.slots.rearA);
 
     const resolved = resolveClipAtTime(detail.clips, 0);
     if (resolved) {
@@ -424,10 +432,8 @@ export class DualPlayerEngine {
   public setRearEnabled(enabled: boolean): void {
     this.rearEnabled = enabled;
     if (!enabled) {
-      this.slots.rearA.pause();
-      this.slots.rearB.pause();
-      this.slots.rearA.src = '';
-      this.slots.rearB.src = '';
+      this.clearVideoElement(this.slots.rearA);
+      this.clearVideoElement(this.slots.rearB);
     } else if (!this.rearPausedForSpeed) {
       const clip = this.getClip(this.activeClipIndex);
       if (clip && clip.rearRelPath) {
