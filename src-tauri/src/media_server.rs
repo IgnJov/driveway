@@ -204,6 +204,87 @@ pub fn detect_h264_encoder() -> VideoEncoder {
     })
 }
 
+fn probe_hwaccel_decode_sync(enc: VideoEncoder) -> Option<&'static [&'static str]> {
+    #[cfg(not(windows))]
+    {
+        let _ = enc;
+        return None;
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let tmp_path = std::env::temp_dir().join(format!("ddpai_hwprobe_{}.mp4", Uuid::new_v4()));
+        let ffmpeg = resolve_ffmpeg_path();
+
+        let mut gen_cmd = std::process::Command::new(&ffmpeg);
+        gen_cmd
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x256:d=0.2",
+                "-frames:v",
+                "2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&tmp_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+
+        let gen_ok = gen_cmd.status().map(|s| s.success()).unwrap_or(false);
+        if !gen_ok {
+            let _ = std::fs::remove_file(&tmp_path);
+            return None;
+        }
+
+        let mut probe_cmd = std::process::Command::new(&ffmpeg);
+        probe_cmd
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-hwaccel",
+                "d3d11va",
+                "-i",
+            ])
+            .arg(&tmp_path)
+            .args(["-frames:v", "1", "-vf", "scale=-2:'min(ih,240)'"])
+            .args(enc.args)
+            .args(["-f", "null", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+
+        let probe_ok = probe_cmd.status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&tmp_path);
+
+        if probe_ok {
+            Some(&["-hwaccel", "d3d11va"])
+        } else {
+            None
+        }
+    }
+}
+
+/// Probes once per process whether `-hwaccel d3d11va` decode works cleanly
+/// with the selected H.264 encoder, falling back to `None` (CPU decode) if not.
+pub fn detect_hwaccel_decode() -> Option<&'static [&'static str]> {
+    static HWACCEL: OnceLock<Option<&'static [&'static str]>> = OnceLock::new();
+    *HWACCEL.get_or_init(|| probe_hwaccel_decode_sync(detect_h264_encoder()))
+}
+
 struct ChildStdoutReader {
     stdout: ChildStdout,
     _child: Child,
@@ -224,6 +305,7 @@ struct MediaServerState {
     token: String,
     dcim_root: Arc<RwLock<Option<PathBuf>>>,
     encoder: VideoEncoder,
+    hwaccel_args: Option<&'static [&'static str]>,
 }
 
 #[derive(Clone)]
@@ -232,6 +314,7 @@ pub struct MediaServerHandle {
     pub token: String,
     dcim_root: Arc<RwLock<Option<PathBuf>>>,
     encoder: VideoEncoder,
+    hwaccel_args: Option<&'static [&'static str]>,
 }
 
 impl MediaServerHandle {
@@ -244,11 +327,23 @@ impl MediaServerHandle {
     pub fn encoder_name(&self) -> &'static str {
         self.encoder.name
     }
+
+    pub fn hwaccel_args(&self) -> Option<&'static [&'static str]> {
+        self.hwaccel_args
+    }
 }
 
 #[derive(Deserialize)]
 struct StreamQuery {
     start: Option<f64>,
+    height: Option<u32>,
+}
+
+fn parse_stream_height(raw: Option<u32>) -> Option<u32> {
+    match raw {
+        None | Some(0) => None,
+        Some(v) => Some(v.clamp(240, 2160)),
+    }
 }
 
 fn content_type_for_path(path: &Path) -> &'static str {
@@ -437,7 +532,23 @@ async fn serve_stream(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .args(["-hide_banner", "-loglevel", "error"]);
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-probesize",
+            "65536",
+            "-analyzeduration",
+            "200000",
+            "-fflags",
+            "nobuffer",
+            "-flags",
+            "low_delay",
+        ]);
+
+    if let Some(hw_args) = state.hwaccel_args {
+        cmd.args(hw_args);
+    }
 
     if start_sec > 0.0 {
         cmd.args(["-ss", &format!("{start_sec:.3}")]);
@@ -445,17 +556,25 @@ async fn serve_stream(
 
     cmd.arg("-i")
         .arg(&path)
-        .args(["-map", "0:v:0", "-map", "0:a:0?"])
-        .args(state.encoder.args)
-        .args([
-            "-c:a",
-            "copy",
-            "-movflags",
-            "frag_keyframe+empty_moov+default_base_moof",
-            "-f",
-            "mp4",
-            "pipe:1",
-        ]);
+        .args(["-map", "0:v:0", "-map", "0:a:0?"]);
+
+    if let Some(h) = parse_stream_height(query.height) {
+        cmd.args(["-vf", &format!("scale=-2:'min(ih,{h})'")]);
+    }
+
+    cmd.args(state.encoder.args).args([
+        "-c:a",
+        "copy",
+        "-flush_packets",
+        "1",
+        "-movflags",
+        "frag_keyframe+empty_moov+default_base_moof",
+        "-frag_duration",
+        "250000",
+        "-f",
+        "mp4",
+        "pipe:1",
+    ]);
 
     #[cfg(windows)]
     {
@@ -510,14 +629,19 @@ pub async fn start_media_server(initial_root: Option<PathBuf>) -> Result<MediaSe
 
     let token = Uuid::new_v4().to_string();
     let dcim_root = Arc::new(RwLock::new(initial_root));
-    let encoder = tokio::task::spawn_blocking(detect_h264_encoder)
-        .await
-        .unwrap_or(CANDIDATE_ENCODERS[CANDIDATE_ENCODERS.len() - 1]);
+    let (encoder, hwaccel_args) = tokio::task::spawn_blocking(|| {
+        let enc = detect_h264_encoder();
+        let hw = detect_hwaccel_decode();
+        (enc, hw)
+    })
+    .await
+    .unwrap_or((CANDIDATE_ENCODERS[CANDIDATE_ENCODERS.len() - 1], None));
 
     let state = MediaServerState {
         token: token.clone(),
         dcim_root: dcim_root.clone(),
         encoder,
+        hwaccel_args,
     };
 
     let app = Router::new()
@@ -535,6 +659,7 @@ pub async fn start_media_server(initial_root: Option<PathBuf>) -> Result<MediaSe
         token,
         dcim_root,
         encoder,
+        hwaccel_args,
     })
 }
 
@@ -621,6 +746,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn test_parse_stream_height_clamps_bounds() {
+        assert_eq!(parse_stream_height(None), None);
+        assert_eq!(parse_stream_height(Some(0)), None);
+        assert_eq!(parse_stream_height(Some(100)), Some(240));
+        assert_eq!(parse_stream_height(Some(360)), Some(360));
+        assert_eq!(parse_stream_height(Some(9999)), Some(2160));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn test_media_server_streams_h264_fmp4_from_real_clip() {
@@ -642,58 +776,64 @@ mod tests {
         let first_clip = clips.first().expect("at least one real clip").clone();
 
         let handle = start_media_server(Some(dcim_root)).await.unwrap();
-        println!("Selected H.264 encoder: {}", handle.encoder_name());
+        println!(
+            "Selected H.264 encoder: {}, hwaccel_decode: {:?}",
+            handle.encoder_name(),
+            handle.hwaccel_args()
+        );
         println!("Streaming real clip: {first_clip}");
 
-        let url = format!(
-            "{}/{}/stream/200video/front/{first_clip}?start=5",
-            handle.base_url, handle.token
-        );
-
         let client = reqwest::Client::new();
-        let mut resp = client.get(&url).send().await.unwrap();
-        assert_eq!(resp.status().as_u16(), 200);
-        assert_eq!(
-            resp.headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok()),
-            Some("video/mp4")
-        );
-
-        let mut buf = Vec::new();
-        let mut found_ftyp = false;
-        let mut found_moov = false;
-        let mut found_moof = false;
-
-        while let Ok(Some(chunk)) = resp.chunk().await {
-            buf.extend_from_slice(&chunk);
-            if !found_ftyp && buf.windows(4).any(|w| w == b"ftyp") {
-                found_ftyp = true;
-            }
-            if !found_moov && buf.windows(4).any(|w| w == b"moov") {
-                found_moov = true;
-            }
-            if !found_moof && buf.windows(4).any(|w| w == b"moof") {
-                found_moof = true;
-            }
-            if found_ftyp && found_moov && found_moof {
-                break;
-            }
-            assert!(
-                buf.len() < 16 * 1024 * 1024,
-                "did not observe ftyp+moov+moof within 16MB"
+        for query in ["?start=5", "?start=5&height=360"] {
+            let url = format!(
+                "{}/{}/stream/200video/front/{first_clip}{query}",
+                handle.base_url, handle.token
             );
+
+            let mut resp = client.get(&url).send().await.unwrap();
+            assert_eq!(resp.status().as_u16(), 200);
+            assert_eq!(
+                resp.headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok()),
+                Some("video/mp4")
+            );
+
+            let mut buf = Vec::new();
+            let mut found_ftyp = false;
+            let mut found_moov = false;
+            let mut found_moof = false;
+
+            while let Ok(Some(chunk)) = resp.chunk().await {
+                buf.extend_from_slice(&chunk);
+                if !found_ftyp && buf.windows(4).any(|w| w == b"ftyp") {
+                    found_ftyp = true;
+                }
+                if !found_moov && buf.windows(4).any(|w| w == b"moov") {
+                    found_moov = true;
+                }
+                if !found_moof && buf.windows(4).any(|w| w == b"moof") {
+                    found_moof = true;
+                }
+                if found_ftyp && found_moov && found_moof {
+                    break;
+                }
+                assert!(
+                    buf.len() < 16 * 1024 * 1024,
+                    "did not observe ftyp+moov+moof within 16MB for {query}"
+                );
+            }
+
+            // Dropping resp disconnects and triggers FFmpeg kill_on_drop(true).
+            drop(resp);
+
+            println!(
+                "Query {query}: observed ftyp={found_ftyp} moov={found_moov} moof={found_moof} after {} bytes",
+                buf.len()
+            );
+            assert!(found_ftyp, "missing ftyp box for {query}");
+            assert!(found_moov, "missing moov box for {query}");
+            assert!(found_moof, "missing moof box for {query}");
         }
-
-        // Dropping resp disconnects and triggers FFmpeg kill_on_drop(true).
-        drop(resp);
-
-        println!(
-            "Observed ftyp={found_ftyp} moov={found_moov} moof={found_moof} after {} bytes",
-            buf.len()
-        );
-        assert!(found_ftyp, "missing ftyp box");
-        assert!(found_moov, "missing moov box");
-        assert!(found_moof, "missing moof box");
     }
 }
