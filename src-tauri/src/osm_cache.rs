@@ -87,7 +87,7 @@ impl OsmCacheService {
     }
 
     fn cell_path(&self, cell_x: i32, cell_y: i32) -> PathBuf {
-        self.cache_dir.join(format!("cell_{cell_x}_{cell_y}.json"))
+        self.cache_dir.join(format!("cell_v2_{cell_x}_{cell_y}.json"))
     }
 
     fn read_cached(&self, cell_x: i32, cell_y: i32) -> Option<OsmCellData> {
@@ -113,7 +113,7 @@ impl OsmCacheService {
         let target = self.cell_path(data.cell_x, data.cell_y);
         let tmp = self
             .cache_dir
-            .join(format!("cell_{}_{}.json.tmp", data.cell_x, data.cell_y));
+            .join(format!("cell_v2_{}_{}.json.tmp", data.cell_x, data.cell_y));
         if std::fs::write(&tmp, json.as_bytes()).is_ok() {
             if std::fs::rename(&tmp, &target).is_err() {
                 let _ = std::fs::remove_file(&tmp);
@@ -240,6 +240,40 @@ fn road_width_for_class(class: &str) -> f32 {
     }
 }
 
+fn parse_road_layer(tags: &HashMap<String, String>) -> (i8, bool, bool) {
+    let is_bridge = tags
+        .get("bridge")
+        .map(|v| {
+            let trimmed = v.trim();
+            !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("no")
+        })
+        .unwrap_or(false);
+    let is_tunnel = tags
+        .get("tunnel")
+        .map(|v| {
+            let trimmed = v.trim();
+            !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("no")
+        })
+        .unwrap_or(false);
+
+    let layer = tags
+        .get("layer")
+        .and_then(|raw| raw.split(';').next())
+        .and_then(|seg| seg.trim().parse::<i32>().ok())
+        .map(|n| n.clamp(-5, 5) as i8)
+        .unwrap_or_else(|| {
+            if is_bridge {
+                1
+            } else if is_tunnel {
+                -1
+            } else {
+                0
+            }
+        });
+
+    (layer, is_bridge, is_tunnel)
+}
+
 fn parse_overpass_response(cell_x: i32, cell_y: i32, resp: OverpassResponse) -> OsmCellData {
     let mut nodes: HashMap<u64, [f64; 2]> = HashMap::new();
     for el in &resp.elements {
@@ -276,14 +310,15 @@ fn parse_overpass_response(cell_x: i32, cell_y: i32, resp: OverpassResponse) -> 
             });
         } else if let Some(class) = el.tags.get("highway") {
             let width_m = road_width_for_class(class);
+            let (layer, is_bridge, is_tunnel) = parse_road_layer(&el.tags);
             roads.push(OsmRoad {
                 points: coords,
                 name: el.tags.get("name").cloned(),
                 class: class.clone(),
                 width_m,
-                layer: 0,
-                is_bridge: false,
-                is_tunnel: false,
+                layer,
+                is_bridge,
+                is_tunnel,
             });
         } else if el.tags.contains_key("waterway")
             || el.tags.get("natural").map(String::as_str) == Some("water")
@@ -343,7 +378,7 @@ mod tests {
             parks: Vec::new(),
         };
 
-        let file_path = cache_dir.join("cell_15805_-909.json");
+        let file_path = cache_dir.join("cell_v2_15805_-909.json");
         std::fs::write(&file_path, serde_json::to_string(&expected).unwrap()).unwrap();
 
         // Point to an unreachable URL to verify network is never touched.
@@ -385,7 +420,7 @@ mod tests {
         assert!(cell.buildings.is_empty());
 
         // Offline fallback responses must NEVER be persisted to disk.
-        assert!(!cache_dir.join("cell_100_-200.json").exists());
+        assert!(!cache_dir.join("cell_v2_100_-200.json").exists());
 
         let _ = std::fs::remove_dir_all(cache_dir);
     }
@@ -434,9 +469,36 @@ mod tests {
         assert_eq!(res.cell_x, 10);
         assert_eq!(res.cell_y, 20);
         assert_eq!(res.buildings.len(), 1);
-        assert!(cache_dir.join("cell_10_20.json").exists());
+        assert!(cache_dir.join("cell_v2_10_20.json").exists());
 
         let _ = server_handle.join();
         let _ = std::fs::remove_dir_all(cache_dir);
+    }
+
+    #[test]
+    fn test_parse_overpass_extracts_layer_bridge_tunnel() {
+        let json = r#"{
+            "elements": [
+                {"type":"node","id":1,"lat":0.0,"lon":0.0},
+                {"type":"node","id":2,"lat":0.001,"lon":0.001},
+                {"type":"way","id":101,"nodes":[1,2],"tags":{"highway":"primary","bridge":"yes"}},
+                {"type":"way","id":102,"nodes":[1,2],"tags":{"highway":"primary","tunnel":"yes"}},
+                {"type":"way","id":103,"nodes":[1,2],"tags":{"highway":"secondary","layer":"-2"}},
+                {"type":"way","id":104,"nodes":[1,2],"tags":{"highway":"motorway","layer":"99"}},
+                {"type":"way","id":105,"nodes":[1,2],"tags":{"highway":"residential","layer":"abc"}},
+                {"type":"way","id":106,"nodes":[1,2],"tags":{"highway":"trunk","layer":"1;2"}}
+            ]
+        }"#;
+        let resp: OverpassResponse = serde_json::from_str(json).unwrap();
+        let cell = parse_overpass_response(0, 0, resp);
+        assert_eq!(cell.roads.len(), 6);
+
+        let tuple = |r: &OsmRoad| (r.layer, r.is_bridge, r.is_tunnel);
+        assert_eq!(tuple(&cell.roads[0]), (1, true, false));
+        assert_eq!(tuple(&cell.roads[1]), (-1, false, true));
+        assert_eq!(tuple(&cell.roads[2]), (-2, false, false));
+        assert_eq!(tuple(&cell.roads[3]), (5, false, false));
+        assert_eq!(tuple(&cell.roads[4]), (0, false, false));
+        assert_eq!(tuple(&cell.roads[5]), (1, false, false));
     }
 }
