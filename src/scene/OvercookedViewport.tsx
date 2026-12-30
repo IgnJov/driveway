@@ -29,6 +29,7 @@ import {
   buildWorldOverviewBoard,
 } from "./pinsAndSignposts";
 import { cellKeyString, getCorridorCells, type LocalProjector } from "./projection";
+import { computeSmoothedRoadSnap, type ProjectedRoad, type SnapOffset } from "./roadSnap";
 
 export interface OvercookedViewportProps {
   tripDetail: TripDetail | null;
@@ -212,6 +213,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     car: ReturnType<typeof createOvercookedCar>;
     projector: LocalProjector | null;
     loadedCells: Map<string, { data: OsmCellData; mood: LightingMood }>;
+    projectedRoads: ProjectedRoad[];
+    snapOffset: SnapOffset;
     inflightCells: Set<string>;
     signpostNames: Set<string>;
     activeTripId: string | null;
@@ -293,6 +296,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       car,
       projector: null,
       loadedCells: new Map(),
+      projectedRoads: [],
+      snapOffset: { x: 0, z: 0 },
       inflightCells: new Set(),
       signpostNames: new Set(),
       activeTripId: null,
@@ -466,6 +471,16 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             w.cellsGroup.add(cellGroup);
 
             if (data.roads.length > 0) {
+              for (const road of data.roads) {
+                if (road.points.length >= 2) {
+                  w.projectedRoads.push({
+                    points: road.points.map(([rLat, rLon]) =>
+                      w.projector!.latLonToMeters(rLat, rLon),
+                    ),
+                    widthM: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
+                  });
+                }
+              }
               const signs = buildStreetSignpostsGroup(
                 data.roads,
                 w.projector,
@@ -538,7 +553,18 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         lookTarget.lerp(desiredTarget, Math.min(1, dtSec * 6));
         camera.lookAt(lookTarget);
       } else if (detail && world.projector) {
-        const pose = sampleCarTelemetry(detail, tSec, cfg.bumpThresholdG, world.projector);
+        const rawPose = sampleCarTelemetry(detail, tSec, cfg.bumpThresholdG, world.projector);
+        world.snapOffset = computeSmoothedRoadSnap(
+          rawPose,
+          world.projectedRoads,
+          world.snapOffset,
+          dtSec,
+        );
+        const pose = {
+          ...rawPose,
+          x: rawPose.x + world.snapOffset.x,
+          z: rawPose.z + world.snapOffset.z,
+        };
         setGpsLost((prev) => (prev === !pose.hasGps ? prev : !pose.hasGps));
         if (pose.hasGps) {
           hadValidGpsRef.current = true;
@@ -701,6 +727,8 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     disposeObject3D(world.signpostsGroup);
     world.signpostsGroup.clear();
     world.loadedCells.clear();
+    world.projectedRoads = [];
+    world.snapOffset = { x: 0, z: 0 };
     world.inflightCells.clear();
     setInflightCount(0);
     world.signpostNames.clear();

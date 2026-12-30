@@ -352,10 +352,34 @@ function buildRoadCenterline(
   return mesh;
 }
 
+function isBlockedByRoadsOrRoute(
+  x: number,
+  z: number,
+  ownRoadIdx: number,
+  allRoads: Array<{ pts: LocalPoint[]; width: number }>,
+  routeLocal: LocalPoint[],
+): boolean {
+  if (routeLocal.length >= 2 && distToPolyline(x, z, routeLocal) < 5.5) {
+    return true;
+  }
+  for (let idx = 0; idx < allRoads.length; idx += 1) {
+    if (idx === ownRoadIdx) continue;
+    const other = allRoads[idx];
+    if (other.pts.length < 2) continue;
+    if (distToPolyline(x, z, other.pts) < other.width * 0.5 + 1.8) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildStreetlampsForRoad(
   points: LocalPoint[],
   widthM: number,
   mood: LightingMood,
+  ownRoadIdx = -1,
+  allRoads: Array<{ pts: LocalPoint[]; width: number }> = [],
+  routeLocal: LocalPoint[] = [],
 ): THREE.Group[] {
   const lamps: THREE.Group[] = [];
   if (points.length < 2) return lamps;
@@ -411,14 +435,28 @@ function buildStreetlampsForRoad(
       accum = 0;
 
       const side = lampIdx % 2 === 0 ? 1 : -1;
-      const lx = a.x + ux * dist + nx * curbOffset * side;
-      const lz = a.z + uz * dist + nz * curbOffset * side;
+      let lx = a.x + ux * dist + nx * curbOffset * side;
+      let lz = a.z + uz * dist + nz * curbOffset * side;
+      let placedSide = side;
+
+      if (isBlockedByRoadsOrRoute(lx, lz, ownRoadIdx, allRoads, routeLocal)) {
+        const altX = a.x + ux * dist - nx * curbOffset * side;
+        const altZ = a.z + uz * dist - nz * curbOffset * side;
+        if (isBlockedByRoadsOrRoute(altX, altZ, ownRoadIdx, allRoads, routeLocal)) {
+          dist += spacing;
+          lampIdx += 1;
+          continue;
+        }
+        lx = altX;
+        lz = altZ;
+        placedSide = -side;
+      }
 
       const lamp = new THREE.Group();
       lamp.name = "streetlamp";
       lamp.userData.isStreetlamp = true;
       lamp.position.set(lx, 0, lz);
-      lamp.rotation.y = Math.atan2(-nx * side, -nz * side);
+      lamp.rotation.y = Math.atan2(-nx * placedSide, -nz * placedSide);
 
       const pole = new THREE.Mesh(poleGeom, poleMat);
       pole.position.y = 2.6;
@@ -750,13 +788,25 @@ export function buildCellGroup(
   }
 
   // Cream-bordered charcoal roads with dashed centerlines & cozy streetlamps
-  for (const road of cell.roads) {
-    const localPts = road.points.map(([lat, lon]) =>
-      projector.latLonToMeters(lat, lon),
+  const routeLocal = fallbackRoutePts.map(([lat, lon]) =>
+    projector.latLonToMeters(lat, lon),
+  );
+  const projectedRoads = cell.roads.map((road) => ({
+    pts: road.points.map(([lat, lon]) => projector.latLonToMeters(lat, lon)),
+    width: Math.max(4.5, Math.min(18, road.widthM || 7.5)),
+  }));
+
+  for (let rIdx = 0; rIdx < projectedRoads.length; rIdx += 1) {
+    const { pts, width } = projectedRoads[rIdx];
+    group.add(buildRoadRibbon(pts, width, 0.08, 0x3b404e, 0xf5ebd6, mood));
+    const lamps = buildStreetlampsForRoad(
+      pts,
+      width,
+      mood,
+      rIdx,
+      projectedRoads,
+      routeLocal,
     );
-    const width = Math.max(4.5, Math.min(18, road.widthM || 7.5));
-    group.add(buildRoadRibbon(localPts, width, 0.08, 0x3b404e, 0xf5ebd6, mood));
-    const lamps = buildStreetlampsForRoad(localPts, width, mood);
     for (const lamp of lamps) group.add(lamp);
   }
 
