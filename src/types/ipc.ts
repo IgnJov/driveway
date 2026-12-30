@@ -103,6 +103,8 @@ export interface AppSettings {
   tiltShiftEnabled: boolean;
   bumpThresholdG: number;
   lastDcimRoot: string | null;
+  mapQuality: "full" | "lite";
+  streamQuality: "1080p" | "source";
 }
 
 export interface TauriApi {

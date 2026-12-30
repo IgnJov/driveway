@@ -35,6 +35,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   tiltShiftEnabled: true,
   bumpThresholdG: 0.35,
   lastDcimRoot: null,
+  mapQuality: 'full',
+  streamQuality: '1080p',
 };
 
 const INITIAL_PLAYER_STATE: PlayerState = {

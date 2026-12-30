@@ -71,6 +71,8 @@ mod tests {
             tilt_shift_enabled: false,
             bump_threshold_g: 0.42,
             last_dcim_root: Some(r"D:\DCIM".to_string()),
+            map_quality: "lite".to_string(),
+            stream_quality: "source".to_string(),
         };
         save_settings(&path, &custom).expect("save custom settings");
         let reloaded = load_settings(&path);

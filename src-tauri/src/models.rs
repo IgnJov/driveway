@@ -117,6 +117,14 @@ pub struct OsmRoad {
     pub width_m: f32,
 }
 
+fn default_map_quality() -> String {
+    "full".to_string()
+}
+
+fn default_stream_quality() -> String {
+    "1080p".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -129,6 +137,10 @@ pub struct AppSettings {
     pub tilt_shift_enabled: bool,
     pub bump_threshold_g: f64,
     pub last_dcim_root: Option<String>,
+    #[serde(default = "default_map_quality")]
+    pub map_quality: String,
+    #[serde(default = "default_stream_quality")]
+    pub stream_quality: String,
 }
 
 impl Default for AppSettings {
@@ -143,6 +155,8 @@ impl Default for AppSettings {
             tilt_shift_enabled: true,
             bump_threshold_g: 0.35,
             last_dcim_root: None,
+            map_quality: default_map_quality(),
+            stream_quality: default_stream_quality(),
         }
     }
 }
@@ -157,5 +171,15 @@ mod tests {
         let json = serde_json::to_string(&s).expect("serialize AppSettings");
         assert!(json.contains("\"splitPct\":68"), "got: {json}");
         assert!(json.contains("\"tiltShiftEnabled\":true"), "got: {json}");
+        assert!(json.contains("\"mapQuality\":\"full\""), "got: {json}");
+        assert!(json.contains("\"streamQuality\":\"1080p\""), "got: {json}");
+    }
+
+    #[test]
+    fn test_settings_deserializes_legacy_json_without_quality_fields() {
+        let legacy = r#"{"layout":"footage","splitPct":68,"pipPos":"tr","carStyle":"van","lightingMood":"auto","cameraMode":"isometric","tiltShiftEnabled":true,"bumpThresholdG":0.35,"lastDcimRoot":null}"#;
+        let s: AppSettings = serde_json::from_str(legacy).expect("deserialize legacy AppSettings");
+        assert_eq!(s.map_quality, "full");
+        assert_eq!(s.stream_quality, "1080p");
     }
 }
