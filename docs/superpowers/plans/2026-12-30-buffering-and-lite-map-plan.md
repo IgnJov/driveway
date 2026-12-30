@@ -124,8 +124,8 @@ Commit: `git add src/player/ src/components/TimelineBar.tsx src/components/Confi
 - Modify: `src/scene/projection.ts`
 - Modify: `src/scene/osmDioramaBuilder.ts`
 - Modify: `src/scene/osmDioramaBuilder.test.ts`
-- Modify: `src/scene/OvercookedViewport.tsx`
-- Modify: `src/scene/OvercookedViewport.test.ts`
+- Modify: `src/scene/DioramaViewport.tsx`
+- Modify: `src/scene/DioramaViewport.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -136,20 +136,20 @@ Commit: `git add src/player/ src/components/TimelineBar.tsx src/components/Confi
       - Render clean curbed roads (skip streetlamps & skip low-poly park trees!).
       - Keep water canals and parks as simple flat `ShapeGeometry`.
       - When `offlineFallback`, render only the road ribbon + a few flat pastel footprint rectangles (zero 3D trees/lamps).
-  - `OvercookedViewportProps`: optional `onMapQualityChange?: (q: "full" | "lite") => void`.
-  - Inside `OvercookedViewport.tsx` when `settings.mapQuality === "lite"`:
+  - `DioramaViewportProps`: optional `onMapQualityChange?: (q: "full" | "lite") => void`.
+  - Inside `DioramaViewport.tsx` when `settings.mapQuality === "lite"`:
     - Set `renderer.setPixelRatio(1)` and `renderer.shadowMap.enabled = false` (restore `Math.min(dpr, 2)` and `shadowMap.enabled = true` when switching back to `"full"`).
     - Bypass `postRig.composer` (always direct `renderer.render(scene, camera)`).
     - Throttle render loop to **30 fps** (`nowMs - lastRenderMs >= 33`)!
     - Rebuild loaded cell meshes cleanly when `settings.mapQuality` toggles between `"full"` and `"lite"`.
     - Add a compact **`Full` / `Lite`** toggle pill right in the top-right on-map quick HUD!
 
-- [ ] **Step 1: Write failing tests in `osmDioramaBuilder.test.ts` and `OvercookedViewport.test.ts`**
+- [ ] **Step 1: Write failing tests in `osmDioramaBuilder.test.ts` and `DioramaViewport.test.ts`**
 
 - `test_diorama_lite_mode_skips_heavy_props`: call `buildCellGroup(cell, projector, [], "night", "lite")` with 1 building + 1 road + 1 park -> assert zero `isStreetlamp` children, zero `ExtrudeGeometry` meshes, and >= 1 flat building footprint mesh (`ShapeGeometry`).
 - `test_corridor_cells_radius_zero_returns_single_cell`: assert `getCorridorCells(-6.13, 106.69, 0).length === 1` and `getCorridorCells(-6.13, 106.69, 1).length === 9`.
 
-- [ ] **Step 2: Implement Lite mode in `projection.ts`, `osmDioramaBuilder.ts`, and `OvercookedViewport.tsx`**
+- [ ] **Step 2: Implement Lite mode in `projection.ts`, `osmDioramaBuilder.ts`, and `DioramaViewport.tsx`**
 
 - [ ] **Step 3: Verify & commit**
 
@@ -163,7 +163,7 @@ Commit: `git add src/scene/; git commit -m "perf(3d): add Lite 3D map mode (flat
 ### Task 5 (`integrator-opt`): Wire `App.tsx`, Full Tests, Release Rebuild & Visual Verification
 
 **Files:**
-- Modify: `src/App.tsx` (pass `streamQuality` to `engineRef.current?.setStreamQuality(settings.streamQuality)` and `onMapQualityChange={(mapQuality) => updateSettings({ mapQuality })}` to `OvercookedViewport`)
+- Modify: `src/App.tsx` (pass `streamQuality` to `engineRef.current?.setStreamQuality(settings.streamQuality)` and `onMapQualityChange={(mapQuality) => updateSettings({ mapQuality })}` to `DioramaViewport`)
 
 - [ ] **Step 1: Wire `streamQuality` & `onMapQualityChange` in `src/App.tsx`**
 

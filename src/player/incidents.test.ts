@@ -42,7 +42,7 @@ describe('incidents', () => {
     expect(buildTripIncidents(makeDetail(), 0.35)).toEqual([]);
   });
 
-  it('builds media URL matching OvercookedViewport format', () => {
+  it('builds media URL matching DioramaViewport format', () => {
     expect(
       buildIncidentMediaUrl('http://127.0.0.1:4242/', 'abc123', '/201photo/front/G_1.jpg'),
     ).toBe('http://127.0.0.1:4242/abc123/media/201photo/front/G_1.jpg');

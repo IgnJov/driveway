@@ -1,10 +1,10 @@
 # 3D Map Mini Speedometer Implementation Plan
 
-> **For agentic workers (Gemini Helium Medium / Swarm):** Execute Task 1 (pure SVG `MiniSpeedometer` component + unit tests), then Task 2 (wire into `OvercookedViewport.tsx`), then Task 3 (full tests, release rebuild, atomic commits & live screen smoke test). Use PowerShell 5.1 syntax (`;`, never `&&`).
+> **For agentic workers (Gemini Helium Medium / Swarm):** Execute Task 1 (pure SVG `MiniSpeedometer` component + unit tests), then Task 2 (wire into `DioramaViewport.tsx`), then Task 3 (full tests, release rebuild, atomic commits & live screen smoke test). Use PowerShell 5.1 syntax (`;`, never `&&`).
 
 **Goal:** Add a 240° SVG radial mini speedometer (`0–140 km/h`, animated needle, ribbon-matched speed color arc, digital `km/h` readout, and tiny compass label) to the bottom-left of the 3D map viewport, auto-hidden in `Overview` mode and `Cinema` corner mini-map, and dimmed `"--"` when GPS is lost.
 
-**Architecture:** `MiniSpeedometer.tsx` is a pure, dependency-free SVG React component with exported math/formatting helpers (`speedToNeedleAngleDeg`, `speedToZoneColor`, `headingToCardinal`) matching `speedToRibbonColor` thresholds (`<15` amber, `15–45` emerald, `45+` red). `OvercookedViewport.tsx` feeds rounded telemetry (`speedKmh`, `headingDeg`, `hasGps`) into React state only when the rounded integer speed, 5°-quantized heading, or `hasGps` changes—avoiding 60 fps React re-renders.
+**Architecture:** `MiniSpeedometer.tsx` is a pure, dependency-free SVG React component with exported math/formatting helpers (`speedToNeedleAngleDeg`, `speedToZoneColor`, `headingToCardinal`) matching `speedToRibbonColor` thresholds (`<15` amber, `15–45` emerald, `45+` red). `DioramaViewport.tsx` feeds rounded telemetry (`speedKmh`, `headingDeg`, `hasGps`) into React state only when the rounded integer speed, 5°-quantized heading, or `hasGps` changes—avoiding 60 fps React re-renders.
 
 **Tech Stack:** React 19, TypeScript, Tailwind CSS, SVG, Vitest.
 
@@ -24,7 +24,7 @@
 1. **Speed clamping & NaN/negative inputs:** Negative speeds, `NaN`, `Infinity`, and speeds `> 140 km/h` MUST clamp safely to `0..140` (`-120°..+120°`) without producing `NaN` SVG transforms — pinned by `test_speed_to_needle_angle_clamps_bounds` (Task 1).
 2. **Cardinal compass wrap-around:** Headings `< 0°`, `>= 360°`, and `355°` MUST normalize cleanly (`355° -> "N"`, `271° -> "W"`, `-90° -> "W"`) — pinned by `test_heading_to_cardinal_normalizes_angles` (Task 1).
 3. **GPS Lost state:** When `hasGps === false`, the gauge MUST display `"--"` (never stale last speed), park the needle at `0 km/h` (`-120°`), and render dimmed — pinned by `test_mini_speedometer_gps_lost_renders_dimmed_dash` (Task 1).
-4. **Auto-hide in Overview & Cinema corner mini-map:** `OvercookedViewport` MUST NOT render `MiniSpeedometer` when `settings.cameraMode === "overview"` or `settings.layout === "cinema"` (and MUST hide when `tripDetail === null`).
+4. **Auto-hide in Overview & Cinema corner mini-map:** `DioramaViewport` MUST NOT render `MiniSpeedometer` when `settings.cameraMode === "overview"` or `settings.layout === "cinema"` (and MUST hide when `tripDetail === null`).
 
 ---
 
@@ -68,16 +68,16 @@ Run: `cd C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world; npx.cmd v
 
 ---
 
-## Task 2 (`mini-speedo-wire`): Wire `MiniSpeedometer` into `OvercookedViewport.tsx`
+## Task 2 (`mini-speedo-wire`): Wire `MiniSpeedometer` into `DioramaViewport.tsx`
 
 **Files:**
-- Modify: `src/scene/OvercookedViewport.tsx`
+- Modify: `src/scene/DioramaViewport.tsx`
 
 **Interfaces:**
 - Consumes: `MiniSpeedometer` from `../components/MiniSpeedometer`.
-- Produces: Bottom-left `MiniSpeedometer` overlay inside `OvercookedViewport` when `tripDetail !== null && settings.cameraMode !== "overview" && settings.layout !== "cinema"`.
+- Produces: Bottom-left `MiniSpeedometer` overlay inside `DioramaViewport` when `tripDetail !== null && settings.cameraMode !== "overview" && settings.layout !== "cinema"`.
 
-- [ ] **Step 1: Add quantized HUD telemetry state in `OvercookedViewport.tsx`**
+- [ ] **Step 1: Add quantized HUD telemetry state in `DioramaViewport.tsx`**
 
 - Add state:
   ```ts
@@ -131,7 +131,7 @@ npx.cmd tauri build --no-bundle
 
 ```powershell
 git add docs/superpowers/plans/2026-12-30-mini-speedometer-plan.md src/components/MiniSpeedometer.tsx src/components/MiniSpeedometer.test.ts; git commit -m "feat(ui): add 240-deg SVG MiniSpeedometer component with unit tests"
-git add src/scene/OvercookedViewport.tsx; git commit -m "feat(3d): mount MiniSpeedometer HUD in bottom-left of 3D map viewport"
+git add src/scene/DioramaViewport.tsx; git commit -m "feat(3d): mount MiniSpeedometer HUD in bottom-left of 3D map viewport"
 ```
 
 - [ ] **Step 3: Live DPI-aware smoke test against `D:\DCIM`**

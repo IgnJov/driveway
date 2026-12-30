@@ -357,7 +357,7 @@ export function buildStreetSignpostsGroup(
 
 /**
  * Lightweight World Overview regional board showing all trips' glowing paths
- * and clickable numbered Overcooked stage flags (`Trip 1`..`Trip N`).
+ * and clickable numbered Diorama stage flags (`Trip 1`..`Trip N`).
  * No city buildings are streamed in overview mode.
  */
 export function buildWorldOverviewBoard(
@@ -423,7 +423,7 @@ export function buildWorldOverviewBoard(
       group.add(ribbon);
     }
 
-    // Numbered Overcooked stage flag
+    // Numbered Diorama stage flag
     const anchor = pts[0] ?? {
       x: Math.cos((idx / Math.max(1, allTrips.length)) * Math.PI * 2) * 55,
       z: Math.sin((idx / Math.max(1, allTrips.length)) * Math.PI * 2) * 55,

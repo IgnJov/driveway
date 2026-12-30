@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. This plan is structured into **3 waves** (Wave 0 contract + Milestone 0 gate -> Wave 1 four disjoint parallel swarm tracks -> Wave 2 integration) so parallel swarm workers never edit overlapping files.
 
-**Goal:** Build a Windows-first Rust/Tauri v2 desktop app that opens a DDPAI dashcam SD card (`D:\DCIM`) zero-copy, plays dual-channel front/rear HEVC clips as seamless continuous trips in a Footage-First configurable layout, and syncs playback to an Overcooked-style Three.js 3D diorama built from corridor-streamed OpenStreetMap geometry and GPS + `$GSENSOR` telemetry.
+**Goal:** Build a Windows-first Rust/Tauri v2 desktop app that opens a DDPAI dashcam SD card (`D:\DCIM`) zero-copy, plays dual-channel front/rear HEVC clips as seamless continuous trips in a Footage-First configurable layout, and syncs playback to an stylized 3D Three.js 3D diorama built from corridor-streamed OpenStreetMap geometry and GPS + `$GSENSOR` telemetry.
 
-**Architecture:** Tauri v2 desktop shell with a Rust backend (`SdIndexer`, loopback `MediaServer` with HTTP 206 byte-ranges, `OsmCacheService` with permanent 750 m cell disk cache, `SettingsStore`) paired with an Edge WebView2 React/TypeScript frontend (`DualPlayerEngine` using double-buffered `<video>` elements backed by Windows MediaFoundation HEVC, plus `OvercookedScene` in Three.js WebGL2). Wave 0 locks identical Rust/TS IPC structs and proves real `D:\DCIM` HEVC playback before four independent Wave 1 tracks implement the Rust indexer, Rust HTTP/OSM/settings services, React player/layout shell, and Three.js 3D diorama in parallel.
+**Architecture:** Tauri v2 desktop shell with a Rust backend (`SdIndexer`, loopback `MediaServer` with HTTP 206 byte-ranges, `OsmCacheService` with permanent 750 m cell disk cache, `SettingsStore`) paired with an Edge WebView2 React/TypeScript frontend (`DualPlayerEngine` using double-buffered `<video>` elements backed by Windows MediaFoundation HEVC, plus `DioramaScene` in Three.js WebGL2). Wave 0 locks identical Rust/TS IPC structs and proves real `D:\DCIM` HEVC playback before four independent Wave 1 tracks implement the Rust indexer, Rust HTTP/OSM/settings services, React player/layout shell, and Three.js 3D diorama in parallel.
 
 **Tech Stack:** Rust (`tauri` v2, `axum`, `tokio`, `tar`, `rayon`, `reqwest`, `serde`, `serde_json`, `uuid`), TypeScript + React 18 + Vite + Tailwind CSS + Three.js + Vitest, Windows Edge WebView2 + `Microsoft.HEVCVideoExtensionFirstParty`.
 
-**Spec:** [2026-12-29-ddpai-overcooked-viewer-design.md](file:///C:/Users/jovan/.gemini/antigravity/brain/a2a81ee9-198c-441e-b632-3a81d99ea12d/2026-12-29-ddpai-overcooked-viewer-design.md) (copied into `docs/superpowers/specs/` in Task 1).
+**Spec:** [2026-12-29-ddpai-diorama-viewer-design.md](file:///C:/Users/jovan/.gemini/antigravity/brain/a2a81ee9-198c-441e-b632-3a81d99ea12d/2026-12-29-ddpai-diorama-viewer-design.md) (copied into `docs/superpowers/specs/` in Task 1).
 
 ---
 
@@ -42,7 +42,7 @@
 | **Wave 1** | Task 2 (`rust-indexer`) | `src-tauri/src/mp4_duration.rs`, `src-tauri/src/gps_parser.rs`, `src-tauri/src/indexer.rs` |
 | **Wave 1** | Task 3 (`rust-services`) | `src-tauri/src/media_server.rs`, `src-tauri/src/osm_cache.rs`, `src-tauri/src/settings.rs` |
 | **Wave 1** | Task 4 (`ui-player`) | `src/player/tripClock.ts`, `src/player/DualPlayerEngine.ts`, `src/hooks/useKeyboardShortcuts.ts`, `src/components/HeaderBar.tsx`, `src/components/VideoStage.tsx`, `src/components/TimelineBar.tsx`, `src/components/TripsDrawer.tsx`, `src/components/ConfigurePopover.tsx` (+ `*.test.ts`) |
-| **Wave 1** | Task 5 (`scene-3d`) | `src/scene/projection.ts`, `src/scene/carPhysics.ts`, `src/scene/overcookedCar.ts`, `src/scene/osmDioramaBuilder.ts`, `src/scene/lightingAndTiltShift.ts`, `src/scene/pinsAndSignposts.ts`, `src/scene/OvercookedViewport.tsx` (+ `*.test.ts`) |
+| **Wave 1** | Task 5 (`scene-3d`) | `src/scene/projection.ts`, `src/scene/carPhysics.ts`, `src/scene/dioramaCar.ts`, `src/scene/osmDioramaBuilder.ts`, `src/scene/lightingAndTiltShift.ts`, `src/scene/pinsAndSignposts.ts`, `src/scene/DioramaViewport.tsx` (+ `*.test.ts`) |
 | **Wave 2** | Task 6 (`integrator`) | `src-tauri/src/lib.rs`, `src-tauri/src/main.rs`, `src/api/tauriClient.ts`, `src/App.tsx`, `src/main.tsx`, `src/index.css` |
 
 ---
@@ -55,7 +55,7 @@
 - Create: `C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world\` (full Tauri v2 + Vite + React + TS + Tailwind + Three.js + Vitest scaffold)
 - Create: `src-tauri/src/models.rs`
 - Create: `src/types/ipc.ts`
-- Create: `docs/superpowers/specs/2026-12-29-ddpai-overcooked-viewer-design.md` (copy from artifact)
+- Create: `docs/superpowers/specs/2026-12-29-ddpai-diorama-viewer-design.md` (copy from artifact)
 - Create: `docs/superpowers/plans/2026-12-29-ddpai-drive-world-plan.md` (copy from artifact)
 - Create: `src-tauri/src/lib.rs` (minimal Milestone 0 spike entry serving 2 real `D:\DCIM` MP4s over loopback Range HTTP)
 - Create: `src/App.tsx` (minimal Milestone 0 double-buffered HEVC playback check UI)
@@ -303,7 +303,7 @@ Expected: All PASS.
 
 - [ ] **Step 5: Implement UI components & keyboard shortcuts**
 
-Build `HeaderBar.tsx`, `VideoStage.tsx`, `TimelineBar.tsx`, `TripsDrawer.tsx`, `ConfigurePopover.tsx`, and `useKeyboardShortcuts.ts` matching the v2 Footage-First mockup (`ddpai-overcooked-mockup-v2.html`), keeping `VideoStage` DOM-stable so swapping between `footage`, `cinema`, and `map` layouts never unmounts or reloads the `<video>` elements!
+Build `HeaderBar.tsx`, `VideoStage.tsx`, `TimelineBar.tsx`, `TripsDrawer.tsx`, `ConfigurePopover.tsx`, and `useKeyboardShortcuts.ts` matching the v2 Footage-First mockup (`ddpai-diorama-mockup-v2.html`), keeping `VideoStage` DOM-stable so swapping between `footage`, `cinema`, and `map` layouts never unmounts or reloads the `<video>` elements!
 
 - [ ] **Step 6: Verify TypeScript build & tests, then commit**
 
@@ -313,19 +313,19 @@ Commit: `git add src/player/ src/components/ src/hooks/; git commit -m "feat(ui)
 
 ---
 
-### Task 5: Three.js Overcooked 3D Real-World Diorama Engine
+### Task 5: Three.js 3D Diorama Real-World Diorama Engine
 
 **Files:**
 - Create: `src/scene/projection.ts`
 - Create: `src/scene/projection.test.ts`
 - Create: `src/scene/carPhysics.ts`
 - Create: `src/scene/carPhysics.test.ts`
-- Create: `src/scene/overcookedCar.ts`
+- Create: `src/scene/dioramaCar.ts`
 - Create: `src/scene/osmDioramaBuilder.ts`
 - Create: `src/scene/osmDioramaBuilder.test.ts`
 - Create: `src/scene/lightingAndTiltShift.ts`
 - Create: `src/scene/pinsAndSignposts.ts`
-- Create: `src/scene/OvercookedViewport.tsx`
+- Create: `src/scene/DioramaViewport.tsx`
 
 **Interfaces:**
 - Consumes: `src/types/ipc.ts` (`TripSummary`, `TripDetail`, `GpsSample`, `GsensorSample`, `EventPin`, `OsmCellData`, `AppSettings`)
@@ -334,7 +334,7 @@ Commit: `git add src/player/ src/components/ src/hooks/; git commit -m "feat(ui)
   - `carPhysics::sampleCarTelemetry(detail: TripDetail, tSec: number, bumpThresholdG: number) -> CarPoseState` (`{ x, z, headingRad, speedKmh, pitchRad, rollRad, bounceY, braking, bumpAlert, hasGps }`)
   - `lightingAndTiltShift::resolveLightingMood(pref: AppSettings["lightingMood"], localHour: number) -> "day" | "sunset" | "night"` (`06:00–16:30` day, `16:30–18:45` sunset, `18:45–06:00` night)
   - `osmDioramaBuilder::speedToRibbonColor(speedKmh: number) -> number` (`0–15` -> `0xf59e0b`, `15–45` -> `0x10b981`, `45+` -> `0xef4444`), `buildCellGroup(cell: OsmCellData, projector, fallbackRoutePts) -> THREE.Group`
-  - `OvercookedViewport.tsx`: React component mounting Three.js WebGL2 canvas (`tripDetail`, `allTrips`, `currentTimeSec`, `settings`, `mediaBaseUrl`, `mediaToken`, `requestOsmCell`, `onSeek`, `onSelectTrip`, `onCameraModeChange`).
+  - `DioramaViewport.tsx`: React component mounting Three.js WebGL2 canvas (`tripDetail`, `allTrips`, `currentTimeSec`, `settings`, `mediaBaseUrl`, `mediaToken`, `requestOsmCell`, `onSeek`, `onSelectTrip`, `onCameraModeChange`).
 
 - [ ] **Step 1: Write failing unit tests for `projection.ts`, `carPhysics.ts`, `lightingAndTiltShift.ts`, and `osmDioramaBuilder.ts`**
 
@@ -352,20 +352,20 @@ Commit: `git add src/player/ src/components/ src/hooks/; git commit -m "feat(ui)
 Run: `npx vitest run src/scene/`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement `projection.ts`, `carPhysics.ts`, `overcookedCar.ts`, `osmDioramaBuilder.ts`, `lightingAndTiltShift.ts`, `pinsAndSignposts.ts`, and `OvercookedViewport.tsx`**
+- [ ] **Step 3: Implement `projection.ts`, `carPhysics.ts`, `dioramaCar.ts`, `osmDioramaBuilder.ts`, `lightingAndTiltShift.ts`, `pinsAndSignposts.ts`, and `DioramaViewport.tsx`**
 
 Key implementation rules:
-- `overcookedCar.ts`: Procedural low-poly 3D mesh supporting `van` (red Overcooked van), `suv` (teal), `hatch` (yellow), with 4 spinning wheel meshes, glowing red brake lights (`braking`), volumetric headlight cones (visible in `sunset`/`night`), roof rack, rising white sphere exhaust puffs when accelerating, and a floating comic `!` canvas sprite that pops for 1.2 s when `bumpAlert` triggers.
-- `osmDioramaBuilder.ts`: Extrude real OSM building footprints into merged/instanced chunky geometries across 6 warm Overcooked palettes with pitched/stepped roofs and night emissive window material; render OSM roads as cream-bordered charcoal ribbons, water canals in stylized teal, parks with puffy low-poly trees; when `offlineFallback === true`, deterministically generate stylized neighborhood buildings & trees cleanly outside the road buffer (`>= 24 m` from GPS track).
+- `dioramaCar.ts`: Procedural low-poly 3D mesh supporting `van` (red Diorama van), `suv` (teal), `hatch` (yellow), with 4 spinning wheel meshes, glowing red brake lights (`braking`), volumetric headlight cones (visible in `sunset`/`night`), roof rack, rising white sphere exhaust puffs when accelerating, and a floating comic `!` canvas sprite that pops for 1.2 s when `bumpAlert` triggers.
+- `osmDioramaBuilder.ts`: Extrude real OSM building footprints into merged/instanced chunky geometries across 6 warm Diorama palettes with pitched/stepped roofs and night emissive window material; render OSM roads as cream-bordered charcoal ribbons, water canals in stylized teal, parks with puffy low-poly trees; when `offlineFallback === true`, deterministically generate stylized neighborhood buildings & trees cleanly outside the road buffer (`>= 24 m` from GPS track).
 - `lightingAndTiltShift.ts`: Three.js `DirectionalLight` (soft shadows) + `HemisphereLight` + fog per mood (`day`/`sunset`/`night`) + lightweight fullscreen `EffectComposer` / custom tilt-shift vertical-band blur shader pass (bypassed cleanly when `settings.tiltShiftEnabled === false`).
-- `pinsAndSignposts.ts`: World Overview lightweight regional board rendering all `allTrips` glowing `overviewPath` ribbons + clickable numbered Overcooked stage flags (`Trip 1`..`Trip N`) without streaming city buildings; active trip renders bouncing 3D `EventPin` flags (raycast hover displays Polaroid thumbnail from `mediaBaseUrl`, click calls `onSeek`) and distance-culled wooden street-name signposts from OSM `road.name`.
-- `OvercookedViewport.tsx`: Orbit drag + wheel zoom + 3 camera modes (`isometric` tilted chase, `arcade` behind-car low cam, `overview` regional stage map), smooth camera swoop transition on stage click, subtle "Offline Map Mode" and "GPS Signal Lost" corner badges when applicable, proper Three.js geometry/material/renderer disposal on unmount.
+- `pinsAndSignposts.ts`: World Overview lightweight regional board rendering all `allTrips` glowing `overviewPath` ribbons + clickable numbered Diorama stage flags (`Trip 1`..`Trip N`) without streaming city buildings; active trip renders bouncing 3D `EventPin` flags (raycast hover displays Polaroid thumbnail from `mediaBaseUrl`, click calls `onSeek`) and distance-culled wooden street-name signposts from OSM `road.name`.
+- `DioramaViewport.tsx`: Orbit drag + wheel zoom + 3 camera modes (`isometric` tilted chase, `arcade` behind-car low cam, `overview` regional stage map), smooth camera swoop transition on stage click, subtle "Offline Map Mode" and "GPS Signal Lost" corner badges when applicable, proper Three.js geometry/material/renderer disposal on unmount.
 
 - [ ] **Step 4: Run tests and TypeScript check, then commit**
 
 Run: `npx vitest run src/scene/; npx tsc --noEmit`
 Expected: All PASS, 0 TS errors.
-Commit: `git add src/scene/; git commit -m "feat(3d): add Three.js Overcooked OSM diorama, car physics, lighting, and pins"`
+Commit: `git add src/scene/; git commit -m "feat(3d): add Three.js Diorama OSM diorama, car physics, lighting, and pins"`
 
 ---
 
@@ -382,7 +382,7 @@ Commit: `git add src/scene/; git commit -m "feat(3d): add Three.js Overcooked OS
 - Modify: `src/index.css`
 
 **Interfaces:**
-- Consumes: All modules from Tasks 1–5 (`models`, `indexer`, `media_server`, `osm_cache`, `settings`, `DualPlayerEngine`, `HeaderBar`, `VideoStage`, `TimelineBar`, `TripsDrawer`, `ConfigurePopover`, `OvercookedViewport`, `useKeyboardShortcuts`).
+- Consumes: All modules from Tasks 1–5 (`models`, `indexer`, `media_server`, `osm_cache`, `settings`, `DualPlayerEngine`, `HeaderBar`, `VideoStage`, `TimelineBar`, `TripsDrawer`, `ConfigurePopover`, `DioramaViewport`, `useKeyboardShortcuts`).
 - Produces: Complete runnable Windows Tauri v2 desktop binary (`ddpai-drive-world.exe`).
 
 - [ ] **Step 1: Wire Rust Tauri commands and managed state in `src-tauri/src/lib.rs`**
@@ -403,8 +403,8 @@ Register `tauri_plugin_dialog::init()` for the "Open DCIM Folder" native picker.
 - `App.tsx`:
   - On mount: load persisted `AppSettings`, auto-detect `DCIM` drive (preferring `lastDcimRoot` if still mounted, else first detected removable drive with `DCIM\200video\front`), index catalog, auto-load newest trip in Footage-First layout (`splitPct` default `68%`).
   - Wire draggable split divider (`40%–82%`, persisted via `save_settings` debounced 300 ms).
-  - Keep `VideoStage` and `OvercookedViewport` mounted across layout transitions (`footage` / `cinema` / `map`) using CSS flex/positioning so switching layouts never interrupts video playback or reloads WebGL context.
-  - Wire `DualPlayerEngine` `requestAnimationFrame` clock directly to `OvercookedViewport` `currentTimeSec` and `TimelineBar`.
+  - Keep `VideoStage` and `DioramaViewport` mounted across layout transitions (`footage` / `cinema` / `map`) using CSS flex/positioning so switching layouts never interrupts video playback or reloads WebGL context.
+  - Wire `DualPlayerEngine` `requestAnimationFrame` clock directly to `DioramaViewport` `currentTimeSec` and `TimelineBar`.
   - Wire `useKeyboardShortcuts`, `TripsDrawer`, `ConfigurePopover`, and clean empty/error states ("Insert DDPAI SD card or pick DCIM folder", "SD card disconnected").
 
 - [ ] **Step 3: Run full automated test suites and release check**
@@ -425,7 +425,7 @@ Launch `npx tauri dev` and verify every spec acceptance criterion against `D:\DC
 1. Auto-detects `D:\DCIM`, loads all 10 trips & 514 clips in `< 3s` without copying files.
 2. Footage-First (68/32) plays real Front HEVC + Rear PiP smoothly; Swap F/R works; dragging split handle resizes live and persists across relaunch.
 3. Scrubbing across 60 s clip boundaries transitions cleanly; `4x`/`8x` auto-pauses Rear PiP while Front stays smooth.
-4. Overcooked 3D map streams real Jakarta OSM roads/buildings/water/parks around the car (and works offline on second launch from disk cache), car leans/dives/bounces with exhaust puffs and night headlights on the 22:06 trip, `201photo` pins preview real snapshots on hover and seek on click, and World Overview shows all 10 trips with clickable stage flags.
+4. 3D Diorama map streams real Jakarta OSM roads/buildings/water/parks around the car (and works offline on second launch from disk cache), car leans/dives/bounces with exhaust puffs and night headlights on the 22:06 trip, `201photo` pins preview real snapshots on hover and seek on click, and World Overview shows all 10 trips with clickable stage flags.
 
 - [ ] **Step 5: Final commit**
 

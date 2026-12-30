@@ -4,9 +4,9 @@ import { MOOD_PALETTES, type LightingMood } from "./lightingAndTiltShift";
 import { cellBounds, type LocalPoint, type LocalProjector } from "./projection";
 
 /**
- * 6 warm Overcooked miniature building palettes (wall + roof).
+ * 6 warm Diorama miniature building palettes (wall + roof).
  */
-export const OVERCOOKED_BUILDING_PALETTES: Array<{ wall: number; roof: number }> = [
+export const Diorama_BUILDING_PALETTES: Array<{ wall: number; roof: number }> = [
   { wall: 0xffe6cc, roof: 0xe86f51 }, // warm cream + terracotta
   { wall: 0xfff3d6, roof: 0xf4a261 }, // butter + tangerine
   { wall: 0xfce1e4, roof: 0xd65c74 }, // blush + berry
@@ -57,7 +57,7 @@ function hexToCss(hex: number): string {
 }
 
 /**
- * Creates (and caches) a subtle Overcooked patchwork grass/tile ground texture.
+ * Creates (and caches) a subtle Diorama patchwork grass/tile ground texture.
  * Safe in jsdom environments where Canvas 2D context may return null.
  */
 export function createMeadowGroundTexture(mood: LightingMood): THREE.CanvasTexture {
@@ -666,7 +666,7 @@ function buildProceduralFallbackContent(
   }
 
   const liteMats = isLite
-    ? OVERCOOKED_BUILDING_PALETTES.map(
+    ? Diorama_BUILDING_PALETTES.map(
         (pal) => new THREE.MeshBasicMaterial({ color: pal.wall, side: THREE.DoubleSide }),
       )
     : null;
@@ -692,8 +692,8 @@ function buildProceduralFallbackContent(
       }
 
       if (seed > 0.34) {
-        const palIdx = Math.floor(seed * OVERCOOKED_BUILDING_PALETTES.length) % OVERCOOKED_BUILDING_PALETTES.length;
-        const pal = OVERCOOKED_BUILDING_PALETTES[palIdx];
+        const palIdx = Math.floor(seed * Diorama_BUILDING_PALETTES.length) % Diorama_BUILDING_PALETTES.length;
+        const pal = Diorama_BUILDING_PALETTES[palIdx];
         const w = 14 + seed * 16;
         const d = 14 + hash2d(gx + 3, gz + 7) * 16;
 
@@ -732,7 +732,7 @@ function buildProceduralFallbackContent(
         body.receiveShadow = true;
         group.add(body);
 
-        // Stepped Overcooked cornice + pitched pyramid roof
+        // Stepped Diorama cornice + pitched pyramid roof
         const roofMat = new THREE.MeshStandardMaterial({ color: pal.roof, roughness: 0.65 });
         const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 1.4, 1.0, d + 1.4), roofMat);
         cornice.position.set(x, h + 0.5, z);
@@ -766,7 +766,7 @@ function buildProceduralFallbackContent(
 /**
  * Builds a Three.js Group for a single 750 m × 750 m OSM cell.
  * When `offlineFallback` is true (or cell has no buildings/roads), generates
- * deterministic stylized Overcooked blocks and trees cleanly outside the road buffer.
+ * deterministic stylized Diorama blocks and trees cleanly outside the road buffer.
  * When `quality === "lite"`, renders flat pastel building footprints and skips
  * streetlamps, park trees, extrusions, bevels, shadows, and facade window textures.
  */
@@ -935,7 +935,7 @@ export function buildCellGroup(
 
   if (isLite) {
     // Flat pastel building footprints using 6 shared MeshBasicMaterials (zero extrusions/shadows/textures)
-    const liteMats = OVERCOOKED_BUILDING_PALETTES.map(
+    const liteMats = Diorama_BUILDING_PALETTES.map(
       (pal) => new THREE.MeshBasicMaterial({ color: pal.wall, side: THREE.DoubleSide }),
     );
     for (let i = 0; i < cell.buildings.length; i += 1) {
@@ -947,7 +947,7 @@ export function buildCellGroup(
       const shape = polygonToShape(localPts);
       if (!shape) continue;
 
-      const palIdx = Math.abs(b.paletteIdx) % OVERCOOKED_BUILDING_PALETTES.length;
+      const palIdx = Math.abs(b.paletteIdx) % Diorama_BUILDING_PALETTES.length;
       const geom = new THREE.ShapeGeometry(shape);
       const mesh = new THREE.Mesh(geom, liteMats[palIdx]);
       mesh.rotation.x = -Math.PI / 2;
@@ -959,11 +959,11 @@ export function buildCellGroup(
     return group;
   }
 
-  // Extruded Overcooked buildings across 6 warm palettes with facade window textures
-  const roofMats = OVERCOOKED_BUILDING_PALETTES.map(
+  // Extruded Diorama buildings across 6 warm palettes with facade window textures
+  const roofMats = Diorama_BUILDING_PALETTES.map(
     (pal) => new THREE.MeshStandardMaterial({ color: pal.roof, roughness: 0.68 }),
   );
-  const wallMats = OVERCOOKED_BUILDING_PALETTES.map((pal) =>
+  const wallMats = Diorama_BUILDING_PALETTES.map((pal) =>
     createWindowEmissiveMaterial(pal.wall, mood),
   );
 
@@ -976,7 +976,7 @@ export function buildCellGroup(
     const shape = polygonToShape(localPts);
     if (!shape) continue;
 
-    const palIdx = Math.abs(b.paletteIdx) % OVERCOOKED_BUILDING_PALETTES.length;
+    const palIdx = Math.abs(b.paletteIdx) % Diorama_BUILDING_PALETTES.length;
     const height = Math.max(4, Math.min(42, b.heightM || 9));
 
     const extrudeGeom = new THREE.ExtrudeGeometry(shape, {
@@ -990,7 +990,7 @@ export function buildCellGroup(
     wallMesh.receiveShadow = true;
     group.add(wallMesh);
 
-    // Pitched/stepped Overcooked roof cap
+    // Pitched/stepped Diorama roof cap
     const capGeom = new THREE.ExtrudeGeometry(shape, {
       depth: 1.0,
       bevelEnabled: true,

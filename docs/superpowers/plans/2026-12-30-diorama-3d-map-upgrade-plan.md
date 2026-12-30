@@ -1,8 +1,8 @@
-# Overcooked 3D Map Visualization Upgrade Plan
+# 3D Diorama Map Visualization Upgrade Plan
 
 > **For agentic workers (Gemini Helium Medium / Swarm):** Execute tasks in order (or run Tasks 1–4 in parallel since their files are strictly disjoint, then Task 5, then Task 6). Use PowerShell 5.1 syntax (`;`, never `&&`). Do NOT declare done without passing the Task 6 live screen smoke test and inspecting the captured screenshot.
 
-**Goal:** Eliminate the dark/empty initial 3D map state seen in `smoke_test_dual_cam.png` and upgrade the Three.js scene into a vibrant, readable, Overcooked-style miniature tabletop world with textured terrain, curbed dashed roads, chunky 3D speed ribbons, cozy lit night buildings + streetlamps, larger toy car with contact shadow, bouncy cell pop-ins, and compact on-map quick controls.
+**Goal:** Eliminate the dark/empty initial 3D map state seen in `smoke_test_dual_cam.png` and upgrade the Three.js scene into a vibrant, readable, stylized 3D miniature tabletop world with textured terrain, curbed dashed roads, chunky 3D speed ribbons, cozy lit night buildings + streetlamps, larger toy car with contact shadow, bouncy cell pop-ins, and compact on-map quick controls.
 
 **Target Workspace:** `C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world`
 
@@ -53,7 +53,7 @@ Commit: `git add src-tauri/src/osm_cache.rs; git commit -m "feat(osm): add Overp
 
 ---
 
-## Task 2: Overcooked Architecture, Dashed Curbed Roads & Streetlamps in `src/scene/osmDioramaBuilder.ts`
+## Task 2: Diorama Architecture, Dashed Curbed Roads & Streetlamps in `src/scene/osmDioramaBuilder.ts`
 
 **Files:**
 - Modify: `src/scene/osmDioramaBuilder.ts`
@@ -61,13 +61,13 @@ Commit: `git add src-tauri/src/osm_cache.rs; git commit -m "feat(osm): add Overp
 
 **Interfaces:**
 - Produces:
-  - `createMeadowGroundTexture(mood: LightingMood) -> THREE.CanvasTexture` (subtle Overcooked patchwork grass/tile canvas texture, tiled via `RepeatWrapping`)
+  - `createMeadowGroundTexture(mood: LightingMood) -> THREE.CanvasTexture` (subtle Diorama patchwork grass/tile canvas texture, tiled via `RepeatWrapping`)
   - `createFacadeWindowTexture(wallHex: number, mood: LightingMood) -> THREE.CanvasTexture` (warm multi-pane lit windows in `sunset`/`night`, subtle pastel shutters in `day`; cached by `wallHex + mood`)
   - Updated `buildCellGroup(cell, projector, fallbackRoutePts, mood)` adding:
     1. **Curbed roads with dashed centerlines** (cream border + charcoal asphalt + dashed yellow/cream center strip on roads with `width >= 6m`).
-    2. **Pitched gable / stepped Overcooked roofs** + facade window textures (replace single flat `buildWindowStrip` bar).
+    2. **Pitched gable / stepped Diorama roofs** + facade window textures (replace single flat `buildWindowStrip` bar).
     3. **Cozy streetlamps** placed every ~45 m along roads (slender dark pole + warm glowing lantern bulb + soft additive ground light pool visible in `sunset`/`night`).
-    4. **Bouncy pop-in metadata:** set `group.userData.popStartSec = -1` (initialized on first frame by `OvercookedViewport`) and `group.scale.set(1, 0.01, 1)` when `animatePopIn` is enabled (default `false` in unit tests or handled in `OvercookedViewport`).
+    4. **Bouncy pop-in metadata:** set `group.userData.popStartSec = -1` (initialized on first frame by `DioramaViewport`) and `group.scale.set(1, 0.01, 1)` when `animatePopIn` is enabled (default `false` in unit tests or handled in `DioramaViewport`).
 
 - [ ] **Step 1: Write failing test `test_diorama_builds_curbed_roads_window_textures_and_streetlamps`**
 
@@ -91,28 +91,28 @@ Commit: `git add src/scene/osmDioramaBuilder.ts src/scene/osmDioramaBuilder.test
 
 ---
 
-## Task 3: Readable Diorama-Scale Overcooked Toy Car in `src/scene/overcookedCar.ts`
+## Task 3: Readable Diorama-Scale Diorama Toy Car in `src/scene/dioramaCar.ts`
 
 **Files:**
-- Modify: `src/scene/overcookedCar.ts`
+- Modify: `src/scene/dioramaCar.ts`
 - Modify: `src/scene/carPhysics.test.ts` (add 1 car controller check)
 
 **Interfaces:**
-- Keeps `createOvercookedCar(initialStyle)` signature identical.
+- Keeps `createDioramaCar(initialStyle)` signature identical.
 
-- [ ] **Step 1: Write failing test `test_overcooked_car_uses_diorama_scale_and_contact_shadow`**
+- [ ] **Step 1: Write failing test `test_diorama_car_uses_diorama_scale_and_contact_shadow`**
 
-Create car via `createOvercookedCar("van")`, call `update(...)` with `speedKmh: 30, rollRad: 0.12` -> assert `car.group.scale.x >= 1.6`, a child named `"contact-shadow"` exists, and a child named `"ground-halo"` exists.
+Create car via `createDioramaCar("van")`, call `update(...)` with `speedKmh: 30, rollRad: 0.12` -> assert `car.group.scale.x >= 1.6`, a child named `"contact-shadow"` exists, and a child named `"ground-halo"` exists.
 
 - [ ] **Step 2: Run test to verify failure**
 
 Run: `npx.cmd vitest run src/scene/carPhysics.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Upgrade `src/scene/overcookedCar.ts`**
+- [ ] **Step 3: Upgrade `src/scene/dioramaCar.ts`**
 
-- Scale `root.scale.setScalar(1.7)` so the toy vehicle reads clearly from Overcooked isometric camera height.
-- Add a soft radial-gradient dark `"contact-shadow"` plane directly under the wheels (`y = 0.06`) plus a subtle pulsing `"ground-halo"` ring (`THREE.RingGeometry`) in warm Overcooked orange (`0xff7b3a`) so the player always spots the car instantly in busy city tiles.
+- Scale `root.scale.setScalar(1.7)` so the toy vehicle reads clearly from Diorama isometric camera height.
+- Add a soft radial-gradient dark `"contact-shadow"` plane directly under the wheels (`y = 0.06`) plus a subtle pulsing `"ground-halo"` ring (`THREE.RingGeometry`) in warm Diorama orange (`0xff7b3a`) so the player always spots the car instantly in busy city tiles.
 - Rotate front wheel pivot groups slightly (`±0.35 rad` clamped) proportional to `pose.rollRad` so front wheels visibly steer into turns.
 - Brighten headlight cones (`opacity: 0.34` in night, `0.2` in sunset) and add subtle warm emissive headlight lenses on the front bumper.
 
@@ -120,7 +120,7 @@ Expected: FAIL.
 
 Run: `npx.cmd vitest run src/scene/carPhysics.test.ts; npx.cmd tsc --noEmit`
 Expected: PASS, 0 TS errors.
-Commit: `git add src/scene/overcookedCar.ts src/scene/carPhysics.test.ts; git commit -m "feat(3d): scale Overcooked toy car with contact shadow, ground halo, and front-wheel steering"`
+Commit: `git add src/scene/dioramaCar.ts src/scene/carPhysics.test.ts; git commit -m "feat(3d): scale Diorama toy car with contact shadow, ground halo, and front-wheel steering"`
 
 ---
 
@@ -160,28 +160,28 @@ Commit: `git add src/scene/pinsAndSignposts.ts src/scene/pinsAndSignposts.test.t
 ## Task 5: Fix Empty Initial Map, Car-Anchored Ground, Pop-In Animation & On-Map Quick HUD
 
 **Files:**
-- Modify: `src/scene/OvercookedViewport.tsx`
+- Modify: `src/scene/DioramaViewport.tsx`
 - Modify: `src/scene/lightingAndTiltShift.ts`
-- Modify: `src/App.tsx` (pass `onLightingMoodChange` callback to `OvercookedViewport`)
-- Create: `src/scene/OvercookedViewport.test.ts`
+- Modify: `src/App.tsx` (pass `onLightingMoodChange` callback to `DioramaViewport`)
+- Create: `src/scene/DioramaViewport.test.ts`
 
 **Interfaces:**
-- Produces helper functions exported from `src/scene/OvercookedViewport.tsx`:
+- Produces helper functions exported from `src/scene/DioramaViewport.tsx`:
   - `getInitialStreamAnchor(detail: TripDetail | null) -> { lat: number; lon: number } | null` (returns first valid `gpsSamples` entry, falling back to `summary.overviewPath[0]`)
   - `snapGroundAnchor(x: number, z: number, gridStep = 80) -> { x: number; z: number }`
-- Optional prop on `OvercookedViewportProps`: `onLightingMoodChange?: (mood: AppSettings["lightingMood"]) => void`.
+- Optional prop on `DioramaViewportProps`: `onLightingMoodChange?: (mood: AppSettings["lightingMood"]) => void`.
 
-- [ ] **Step 1: Write failing tests in `src/scene/OvercookedViewport.test.ts`**
+- [ ] **Step 1: Write failing tests in `src/scene/DioramaViewport.test.ts`**
 
 - `test_initial_corridor_anchor_uses_first_valid_gps`: feed `TripDetail` whose first 2 samples have `valid: false` and 3rd sample has `valid: true, lat: -6.13, lon: 106.69` -> assert `getInitialStreamAnchor` returns `{ lat: -6.13, lon: 106.69 }`.
 - `test_ground_anchor_snaps_to_car_grid`: `snapGroundAnchor(2450, -1830, 80)` returns `{ x: 2480, z: -1840 }` (keeps ground centered under car even on 48 km drives).
 
 - [ ] **Step 2: Run tests to verify failure**
 
-Run: `npx.cmd vitest run src/scene/OvercookedViewport.test.ts`
+Run: `npx.cmd vitest run src/scene/DioramaViewport.test.ts`
 Expected: FAIL.
 
-- [ ] **Step 3: Update `src/scene/OvercookedViewport.tsx`, `src/scene/lightingAndTiltShift.ts`, and `src/App.tsx`**
+- [ ] **Step 3: Update `src/scene/DioramaViewport.tsx`, `src/scene/lightingAndTiltShift.ts`, and `src/App.tsx`**
 
 1. **Immediate corridor stream on trip load:** When `tripDetail` loads, call `triggerCorridorStream(anchor.lat, anchor.lon)` immediately using `getInitialStreamAnchor(tripDetail)` — even if `t = 0` has `pose.hasGps === false`! Also keep streaming around `pose` whenever `pose.hasGps === true`.
 2. **Car-anchored textured ground plane:** Apply `createMeadowGroundTexture(mood)` (`repeat.set(30, 30)`) to `groundMesh` and snap `groundMesh.position.set(snapped.x, -0.05, snapped.z)` every frame so the car never drives into black void on 48 km trips. Refresh `groundMesh` texture when `mood` changes.
@@ -195,7 +195,7 @@ Expected: FAIL.
 
 Run: `npx.cmd vitest run; npx.cmd tsc --noEmit`
 Expected: All Vitest tests PASS, 0 TS errors.
-Commit: `git add src/scene/OvercookedViewport.tsx src/scene/OvercookedViewport.test.ts src/scene/lightingAndTiltShift.ts src/App.tsx; git commit -m "feat(3d): fix parked OSM streaming, anchor meadow ground, add pop-in animation and map HUD"`
+Commit: `git add src/scene/DioramaViewport.tsx src/scene/DioramaViewport.test.ts src/scene/lightingAndTiltShift.ts src/App.tsx; git commit -m "feat(3d): fix parked OSM streaming, anchor meadow ground, add pop-in animation and map HUD"`
 
 ---
 
@@ -223,4 +223,4 @@ Launch `src-tauri\target\release\ddpai-drive-world.exe`, wait 20 seconds (allowi
 
 Verify visually in the screenshot:
 - Front + Rear PiP real footage playing cleanly (no error modal).
-- Right 3D panel shows **textured terrain** (not pure black void), **curbed roads + chunky colored route ribbon**, **3D Overcooked buildings/trees**, **larger toy car with contact shadow & halo**, and **on-map quick HUD** (`Iso/Arcade/Overview`, `Reset`, lighting pill).
+- Right 3D panel shows **textured terrain** (not pure black void), **curbed roads + chunky colored route ribbon**, **3D Diorama buildings/trees**, **larger toy car with contact shadow & halo**, and **on-map quick HUD** (`Iso/Arcade/Overview`, `Reset`, lighting pill).

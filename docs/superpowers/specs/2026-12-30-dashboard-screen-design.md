@@ -80,7 +80,7 @@ Opening DDPAI Drive World currently drops the user straight into playing the new
   - Keep existing `Trip {activeTrip.index + 1}` numbering convention unchanged.
 - **`src/App.tsx`:**
   - Add `showDashboard` state initialized to `true` when a catalog is loaded on startup (and reset appropriately when opening a new DCIM folder).
-  - Keep `VideoStage` and `OvercookedViewport` mounted in the exact same tree slots across all modes.
+  - Keep `VideoStage` and `DioramaViewport` mounted in the exact same tree slots across all modes.
   - Entering Dashboard pauses `DualPlayerEngine` if currently playing.
   - `handleOpenTripFromDashboard(tripId)`: loads trip, hides Dashboard, switches `layout = 'footage'`, and starts playback.
   - `handleReplayIncidentFromDashboard(incident)`: loads `incident.tripId` (skipping reload if already loaded), seeks to `Math.max(0, incident.tSec - 3)`, hides Dashboard, switches `layout = 'footage'`, and starts playback.
@@ -89,7 +89,7 @@ Opening DDPAI Drive World currently drops the user straight into playing the new
 ## 5. Builder Calls (Minor Details)
 - **Trip labeling:** Preserve existing `Trip {trip.index + 1}` display convention across Dashboard cards, map badge, and incident labels.
 - **Map route colors:** Cycle a curated high-contrast dark-mode palette (`amber-400`, `sky-400`, `emerald-400`, `rose-400`, `violet-400`, `cyan-400`, `orange-400`) deterministically by trip index.
-- **Timeline visibility:** Hide `<TimelineBar />` while `showDashboard === true` to maximize Dashboard space; keep `VideoStage` / `OvercookedViewport` mounted in `<main>`.
+- **Timeline visibility:** Hide `<TimelineBar />` while `showDashboard === true` to maximize Dashboard space; keep `VideoStage` / `DioramaViewport` mounted in `<main>`.
 - **Incident `Replay (-3s)` race safety:** When switching trips from the Dashboard to replay an incident, pass the target `seekSec` directly into the trip load flow (or seek immediately after `engine.loadTrip(...)`) so it lands cleanly at `Math.max(0, tSec - 3)` without flashing `00:00`.
 
 ## 6. Verification Plan

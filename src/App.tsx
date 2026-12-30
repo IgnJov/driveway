@@ -39,7 +39,7 @@ import {
   getTripBookmarks,
   getTripDisplayName,
 } from './player/libraryHelpers';
-import { OvercookedViewport } from './scene/OvercookedViewport';
+import { DioramaViewport } from './scene/DioramaViewport';
 import type {
   AppSettings,
   CatalogIncident,
@@ -917,7 +917,7 @@ export default function App() {
     [activeTripDetail, playerState.currentTimeSec],
   );
 
-  // Position styles keep VideoStage and OvercookedViewport ALWAYS mounted in the same tree slot.
+  // Position styles keep VideoStage and DioramaViewport ALWAYS mounted in the same tree slot.
   const videoPaneStyle: React.CSSProperties =
     layout === 'footage'
       ? {
@@ -1058,7 +1058,7 @@ export default function App() {
         }}
       />
 
-      {/* Main workspace: both VideoStage and OvercookedViewport stay mounted across all layouts */}
+      {/* Main workspace: both VideoStage and DioramaViewport stay mounted across all layouts */}
       <main
         ref={stageRef}
         className={`relative min-h-0 flex-1 overflow-hidden ${
@@ -1122,9 +1122,9 @@ export default function App() {
           </div>
         )}
 
-        {/* 3D Overcooked Diorama container */}
+        {/* 3D Diorama Diorama container */}
         <div style={mapPaneStyle} className="cockpit-surface bg-zinc-900">
-          <OvercookedViewport
+          <DioramaViewport
             tripDetail={activeTripDetail}
             allTrips={catalog?.trips ?? []}
             currentTimeSec={playerState.currentTimeSec}
@@ -1143,7 +1143,7 @@ export default function App() {
           />
         </div>
 
-        {/* Dashboard overlay (keeps VideoStage & OvercookedViewport mounted underneath) */}
+        {/* Dashboard overlay (keeps VideoStage & DioramaViewport mounted underneath) */}
         {dashboardVisible && catalog && (
           <DashboardView
             catalog={catalog}

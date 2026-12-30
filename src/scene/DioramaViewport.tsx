@@ -22,7 +22,7 @@ import {
   createMeadowGroundTexture,
   disposeObject3D,
 } from "./osmDioramaBuilder";
-import { createOvercookedCar, type CarStyle } from "./overcookedCar";
+import { createDioramaCar, type CarStyle } from "./dioramaCar";
 import {
   buildActiveRouteRibbon,
   buildEventPinsGroup,
@@ -45,7 +45,7 @@ import {
   type SnapOffset,
 } from "./roadSnap";
 
-export interface OvercookedViewportProps {
+export interface DioramaViewportProps {
   tripDetail: TripDetail | null;
   allTrips: TripSummary[];
   currentTimeSec: number;
@@ -158,7 +158,7 @@ function buildMediaUrl(baseUrl: string, token: string, relPath: string | null): 
   return `${cleanBase}/${token}/media/${cleanRel}`;
 }
 
-export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
+export const DioramaViewport: React.FC<DioramaViewportProps> = ({
   tripDetail,
   allTrips,
   currentTimeSec,
@@ -243,7 +243,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     cellsGroup: THREE.Group;
     signpostsGroup: THREE.Group;
     groundMesh: THREE.Mesh;
-    car: ReturnType<typeof createOvercookedCar>;
+    car: ReturnType<typeof createDioramaCar>;
     projector: LocalProjector | null;
     loadedCells: Map<string, { data: OsmCellData; mood: LightingMood }>;
     projectedRoads: ProjectedRoad[];
@@ -323,7 +323,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     overviewGroup.visible = false;
     scene.add(overviewGroup);
 
-    const car = createOvercookedCar(propsRef.current.settings.carStyle);
+    const car = createDioramaCar(propsRef.current.settings.carStyle);
     activeGroup.add(car.group);
 
     worldRef.current = {
@@ -801,7 +801,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             pose.z + Math.cos(camYaw) * behindDist,
           );
         } else {
-          // Overcooked tilted isometric chase cam
+          // Diorama tilted isometric chase cam
           const dist = 58 * z;
           desiredCam.set(
             pose.x + Math.sin(yaw) * dist,

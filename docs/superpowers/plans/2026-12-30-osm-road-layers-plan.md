@@ -104,7 +104,7 @@ Run: `cd C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world; cargo tes
 - Modify: `src/scene/osmDioramaBuilder.test.ts`
 - Modify: `src/scene/roadSnap.ts`
 - Modify: `src/scene/roadSnap.test.ts`
-- Modify: `src/scene/OvercookedViewport.tsx`
+- Modify: `src/scene/DioramaViewport.tsx`
 
 **Interfaces:**
 - Produces:
@@ -115,18 +115,18 @@ Run: `cd C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world; cargo tes
   - `osmDioramaBuilder::buildCellGroup`:
     - Tunnels/underpasses (`y <= 0.04`): dimmed asphalt `0x252a36`, NO cream curb (`curbColor = undefined`), NO yellow dashed centerline, NO streetlamps.
     - Motorways/bridges (`y >= 0.18`): clean highway asphalt `0x323846`, subtle light-slate guard curb `0x8c96a8`, white/pale lane dashes `0xdce4f0` (so crossing underpasses never show yellow intersection lines on top of the toll road).
-    - Surface roads (`y === 0.08`): existing Overcooked asphalt `0x3b404e`, cream curb `0xf5ebd6`, yellow dashes.
+    - Surface roads (`y === 0.08`): existing Diorama asphalt `0x3b404e`, cream curb `0xf5ebd6`, yellow dashes.
     - Raise `buildRouteRibbon` base Y slightly (e.g. `0.32` instead of `0.18`) so the speed ribbon always sits cleanly above elevated motorway/bridge decks (`0.18..0.30`).
   - `roadSnap::ProjectedRoad`: add optional `roadClass?: string`, `isTunnel?: boolean`, `layer?: number`.
   - `roadSnap::computeSmoothedRoadSnap`: accept optional `speedKmh` on `pose` (`Pick<CarPoseState, "x" | "z" | "headingRad" | "hasGps"> & { speedKmh?: number }`). When `(pose.speedKmh ?? 0) >= 50`, apply score adjustment: `-5.0` for `motorway` / `motorway_link`, `+8.0` for `residential` / `service` / `living_street` or `isTunnel`.
-  - `OvercookedViewport.tsx`: pass `roadClass: road.class`, `isTunnel: road.isTunnel`, `layer: road.layer` when populating `world.projectedRoads`.
+  - `DioramaViewport.tsx`: pass `roadClass: road.class`, `isTunnel: road.isTunnel`, `layer: road.layer` when populating `world.projectedRoads`.
 
 - [ ] **Step 1: Add failing tests**
 
 - `test_diorama_elevates_motorway_above_tunnel_and_omits_tunnel_centerline` in `src/scene/osmDioramaBuilder.test.ts`: build a cell with 1 `motorway` (`layer: 1, isBridge: true`) and 1 `primary` underpass (`layer: -1, isTunnel: true`) -> assert motorway mesh Y > surface (0.08) > tunnel mesh Y, and tunnel road group has NO `isCenterline` child.
 - `test_road_snap_prefers_motorway_over_frontage_at_highway_speed` in `src/scene/roadSnap.test.ts`: car at `(0, 0)` moving West at `74 km/h`, `trunk` frontage road at `z = 3`, `motorway` at `z = -6` -> assert snap pulls toward `z = -6` (negative Z).
 
-- [ ] **Step 2: Implement changes in `osmDioramaBuilder.ts`, `roadSnap.ts`, and `OvercookedViewport.tsx`**
+- [ ] **Step 2: Implement changes in `osmDioramaBuilder.ts`, `roadSnap.ts`, and `DioramaViewport.tsx`**
 
 - [ ] **Step 3: Verify (do NOT commit; Wave 2 commits cleanly)**
 

@@ -1,6 +1,6 @@
 # DriveWay
 
-**DriveWay** is a Windows desktop dashcam viewer for **DDPAI Mola N3 Pro** SD cards. It streams front and rear footage directly from your SD card with zero copying, synchronized with a 3D Overcooked-style diorama map, a 2D dark/satellite navigation map, an incident timeline, clip & GPX export, and signed in-app auto-updates.
+**DriveWay** is a Windows desktop dashcam viewer for **DDPAI Mola N3 Pro** SD cards. It streams front and rear footage directly from your SD card with zero copying, synchronized with a stylized 3D diorama map, a 2D dark/satellite navigation map, an incident timeline, clip & GPX export, and signed in-app auto-updates.
 
 [![Release](https://img.shields.io/github/v/release/IgnJov/driveway?label=latest)](https://github.com/IgnJov/driveway/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D6)](https://github.com/IgnJov/driveway/releases/latest)
@@ -18,7 +18,7 @@
 
 - **Zero-Copy Dual-Channel Playback:** Streams front and rear MP4 footage directly from `DCIM` via an authenticated local HTTP server with `0.5x–8x` speed control, drift correction, hardware-accelerated fMP4 transcoding, and SD card hot-plug detection.
 - **Dual Map Engines:**
-  - **3D Diorama (`Full` / `Lite`):** Three.js Overcooked-style diorama built from cached OpenStreetMap Overpass data, with grade-separated roads, directional road snapping, auto time-of-day lighting, tilt-shift post-processing, route ribbon, and a `240°` SVG mini speedometer.
+  - **3D Diorama (`Full` / `Lite`):** Three.js stylized 3D diorama built from cached OpenStreetMap Overpass data, with grade-separated roads, directional road snapping, auto time-of-day lighting, tilt-shift post-processing, route ribbon, and a `240°` SVG mini speedometer.
   - **2D Navigation Map:** Canvas Web Mercator map supporting **Dark** (keyless Esri `World_Street_Map` with dark-mode filter) and **Satellite** (Esri `World_Imagery`) tile styles with lookahead prefetching.
 - **Cockpit Dashboard & Trip Library:** Overview dashboard with an all-trips SVG route map, incident feed, trip bookmarks, notes, and off-SD-card trip archiving to protect against dashcam loop-overwrite.
 - **Premiere-Style Timeline Export:** Mark In/Out ranges directly on the timeline to export `front`, `rear`, or `pip` MP4 clips and **GPX 1.1** route tracks via FFmpeg.
@@ -35,7 +35,7 @@ flowchart LR
     Cache --> State
     State <-->|Tauri IPC| UI["React + TypeScript Shell<br/>App.tsx · DashboardView · TimelineBar"]
     Media -->|HTTP 206 / fMP4| Player["DualPlayerEngine<br/>VideoStage.tsx"]
-    UI --> Map3D["3D Diorama<br/>OvercookedViewport.tsx (Three.js)"]
+    UI --> Map3D["3D Diorama<br/>DioramaViewport.tsx (Three.js)"]
     UI --> Map2D["2D Nav Map<br/>NavMap2D.tsx (Canvas)"]
     State --> Export["FFmpeg & GPX Exporter<br/>exporter.rs · library.rs"]
 ```
@@ -66,8 +66,8 @@ For deep architectural details, communities, and data-flow invariants, see the *
 │   ├── hooks/                      # useAppUpdater, useKeyboardShortcuts
 │   ├── player/                     # DualPlayerEngine, exportRange, incidents, libraryHelpers,
 │   │                               # dashboardMap, hotplug, sparkline, tripClock
-│   ├── scene/                      # OvercookedViewport, NavMap2D, osmDioramaBuilder,
-│   │                               # overcookedCar, lightingAndTiltShift, pinsAndSignposts,
+│   ├── scene/                      # DioramaViewport, NavMap2D, osmDioramaBuilder,
+│   │                               # dioramaCar, lightingAndTiltShift, pinsAndSignposts,
 │   │                               # projection, roadSnap, carPhysics, navMapMath
 │   └── types/ipc.ts                # Frozen frontend IPC contracts
 └── src-tauri/

@@ -29,7 +29,7 @@
     "publisher": "DriveWay",
     "copyright": "Copyright (c) 2026 DriveWay",
     "shortDescription": "DDPAI dashcam viewer with 3D diorama & 2D navigation map",
-    "longDescription": "DriveWay streams DDPAI dashcam front and rear footage directly from your SD card with synchronized 3D Overcooked-style diorama and 2D navigation maps, incident timeline, clip export, and trip archiving.",
+    "longDescription": "DriveWay streams DDPAI dashcam front and rear footage directly from your SD card with synchronized stylized 3D diorama and 2D navigation maps, incident timeline, clip export, and trip archiving.",
     "windows": {
       "nsis": {
         "installMode": "currentUser"

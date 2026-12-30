@@ -11,7 +11,7 @@ interface ExhaustPuff {
   vy: number;
 }
 
-export interface OvercookedCarController {
+export interface DioramaCarController {
   group: THREE.Group;
   setStyle: (style: CarStyle) => void;
   update: (
@@ -24,7 +24,7 @@ export interface OvercookedCarController {
 }
 
 const STYLE_COLORS: Record<CarStyle, { body: number; accent: number }> = {
-  van: { body: 0xe63946, accent: 0xfff3e0 }, // Classic Overcooked red van
+  van: { body: 0xe63946, accent: 0xfff3e0 }, // Classic Diorama red van
   suv: { body: 0x1d9a8c, accent: 0xe0f7f4 }, // Teal SUV
   hatch: { body: 0xf4b942, accent: 0xfff8dc }, // Sunny yellow hatchback
 };
@@ -98,9 +98,9 @@ function normalizeCarStyle(style: string): CarStyle {
   return "van";
 }
 
-export function createOvercookedCar(initialStyle: string = "van"): OvercookedCarController {
+export function createDioramaCar(initialStyle: string = "van"): DioramaCarController {
   const root = new THREE.Group();
-  root.name = "overcooked-car";
+  root.name = "diorama-car";
   root.scale.setScalar(1.7);
 
   // Soft radial contact shadow directly beneath the wheels
@@ -202,7 +202,7 @@ export function createOvercookedCar(initialStyle: string = "van"): OvercookedCar
     chassis.receiveShadow = true;
     bodyPivot.add(chassis);
 
-    // Cream bumper stripe for Overcooked toy charm
+    // Cream bumper stripe for Diorama toy charm
     const bumper = new THREE.Mesh(
       new THREE.BoxGeometry(width + 0.08, 0.22, length + 0.12),
       accentMat,

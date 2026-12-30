@@ -4,7 +4,7 @@ import {
   findNextValidGpsTime,
   getInitialStreamAnchor,
   snapGroundAnchor,
-} from "./OvercookedViewport";
+} from "./DioramaViewport";
 
 function makeTripDetail(overrides: Partial<TripDetail> = {}): TripDetail {
   return {
@@ -32,7 +32,7 @@ function makeTripDetail(overrides: Partial<TripDetail> = {}): TripDetail {
   };
 }
 
-describe("OvercookedViewport helpers", () => {
+describe("DioramaViewport helpers", () => {
   it("test_initial_corridor_anchor_uses_first_valid_gps", () => {
     const detail = makeTripDetail({
       gpsSamples: [

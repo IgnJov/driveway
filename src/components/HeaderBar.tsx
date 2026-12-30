@@ -25,7 +25,7 @@ export interface HeaderBarProps {
 const LAYOUT_OPTIONS: Array<{ value: LayoutMode; label: string; title: string }> = [
   { value: 'footage', label: 'Footage', title: 'Footage-First split layout (M)' },
   { value: 'cinema', label: 'Cinema', title: 'Full footage with corner 3D mini-map (M)' },
-  { value: 'map', label: 'Map', title: 'Map-First Overcooked 3D world (M)' },
+  { value: 'map', label: 'Map', title: 'Map-First 3D Diorama world (M)' },
 ];
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({

@@ -1,4 +1,4 @@
-# DDPAI Drive World — Desktop Dashcam Viewer & Overcooked 3D Map Design
+# DDPAI Drive World — Desktop Dashcam Viewer & 3D Diorama Map Design
 
 **Date:** 2026-12-29  
 **Target Workspace (post-approval):** `C:\Users\jovan\.gemini\antigravity\scratch\ddpai-drive-world`  
@@ -10,7 +10,7 @@
 
 Viewing DDPAI dashcam footage currently requires connecting a phone over slow dashcam Wi-Fi just to browse clips alongside a GPS map. Pulling the SD card (`D:\DCIM`) into a Windows PC gives instant high-bandwidth access, but standard media players treat the footage as 514 disconnected 1-minute front/rear files with no map or telemetry context.
 
-**Goal:** A fast, direct-from-SD-card Windows desktop app (built with Rust) that turns a DDPAI SD card into continuous, scrubbable driving trips—putting **real dual-channel footage first** while pairing it with a delightful, configurable **Overcooked-style 3D miniature world map** built from real OpenStreetMap geography and synced to GPS + G-sensor telemetry.
+**Goal:** A fast, direct-from-SD-card Windows desktop app (built with Rust) that turns a DDPAI SD card into continuous, scrubbable driving trips—putting **real dual-channel footage first** while pairing it with a delightful, configurable **stylized 3D 3D miniature world map** built from real OpenStreetMap geography and synced to GPS + G-sensor telemetry.
 
 ---
 
@@ -21,16 +21,16 @@ Viewing DDPAI dashcam footage currently requires connecting a phone over slow da
 - **Continuous virtual trips:** Automatically group contiguous 60-second clips into continuous trips (>5 min gap starts a new trip) and scrub seamlessly across clip boundaries.
 - **Dual-channel Front + Rear sync:** Main video + Rear Picture-in-Picture (configurable Top-Right / Top-Left / Off) with 1-click Front/Rear swap.
 - **Footage-First configurable layouts:**
-  - *Footage-First (Default):* ~68% hero footage + ~32% docked 3D Overcooked map, with a draggable divider and saved split ratio.
-  - *Cinema + Corner Mini-Map:* Full-window footage with a floating 3D Overcooked corner diorama.
-  - *Map-First Hub:* Full-window Overcooked 3D world map with a floating footage card.
+  - *Footage-First (Default):* ~68% hero footage + ~32% docked 3D Diorama map, with a draggable divider and saved split ratio.
+  - *Cinema + Corner Mini-Map:* Full-window footage with a floating 3D Diorama corner diorama.
+  - *Map-First Hub:* Full-window 3D Diorama world map with a floating footage card.
   - Collapsible *Trips Drawer* and *Configure ⚙* popover (persisted locally).
-- **Rich Overcooked 3D Real-World Map (all 5 selected enhancements):**
-  1. **Real OSM → Overcooked Tabletop Diorama:** Extrude real OpenStreetMap buildings, roads, water/canals, and parks around the trip into chunky pastel/terracotta 3D blocks with contact shadows and subtle tilt-shift depth-of-field, cached locally for offline replay.
+- **Rich 3D Diorama Real-World Map (all 5 selected enhancements):**
+  1. **Real OSM → Diorama Tabletop Diorama:** Extrude real OpenStreetMap buildings, roads, water/canals, and parks around the trip into chunky pastel/terracotta 3D blocks with contact shadows and subtle tilt-shift depth-of-field, cached locally for offline replay.
   2. **Telemetry-Driven Car Physics (`$GSENSOR` + GPS):** Brake-dive + glowing brake lights, turn body-roll, bump bounce, speed-reactive exhaust puffs, and comic `!` bubble on G-sensor bumps/hard stops. Selectable toy car styles (Red Van, Teal SUV, Yellow Hatch).
   3. **Auto Time-of-Day Lighting:** Automatically switches between Day, Golden Hour, and Night (glowing windows, streetlamps, sweeping headlight beams) based on clip local timestamp, with manual override.
   4. **World Overview "Stage Map" + Event Pins:** Overview mode lays all detected trips on the 3D map with clickable stage flags; speed-colored route ribbon; 3D floating pins for real `201photo` locked snapshots (hover thumbnail preview, click to seek).
-  5. **Switchable 3D Cameras & OSM Signposts:** Tilt-isometric Overcooked chase (default), low arcade behind-car cam, free orbit/overview, and wooden intersection street-name signposts from OSM.
+  5. **Switchable 3D Cameras & OSM Signposts:** Tilt-isometric Diorama chase (default), low arcade behind-car cam, free orbit/overview, and wooden intersection street-name signposts from OSM.
 
 ### Non-Goals (v1)
 - Video editing, clip trimming/export, or re-encoding (deferred to v2).
@@ -73,7 +73,7 @@ Verified directly against `D:\DCIM`:
 
 | Approach | Summary | Pros | Cons |
 |---|---|---|---|
-| **1. Tauri v2 (Rust Backend + Edge WebView2 HEVC + Three.js)** *(Chosen)* | Rust handles SD indexing, tar/NMEA/`$GSENSOR` parsing, OSM disk caching, and local HTTP byte-range streaming. Edge WebView2 plays HEVC natively via Windows MediaFoundation; Three.js renders the Overcooked 3D world. | Small native binary (~10 MB); zero-copy hardware HEVC using installed Windows codec; rapid high-polish Footage-First UI + rich WebGL2 shaders/tilt-shift; clean separation of Rust data engine and 3D renderer. | Hybrid Rust + TypeScript stack; seamless 60s clip transitions rely on double-buffered `<video>` preloading; depends on Windows HEVC extension. |
+| **1. Tauri v2 (Rust Backend + Edge WebView2 HEVC + Three.js)** *(Chosen)* | Rust handles SD indexing, tar/NMEA/`$GSENSOR` parsing, OSM disk caching, and local HTTP byte-range streaming. Edge WebView2 plays HEVC natively via Windows MediaFoundation; Three.js renders the 3D Diorama world. | Small native binary (~10 MB); zero-copy hardware HEVC using installed Windows codec; rapid high-polish Footage-First UI + rich WebGL2 shaders/tilt-shift; clean separation of Rust data engine and 3D renderer. | Hybrid Rust + TypeScript stack; seamless 60s clip transitions rely on double-buffered `<video>` preloading; depends on Windows HEVC extension. |
 | **2. Tauri v2 + Rust `ffmpeg`/fMP4 Remux Streamer + Three.js** | Same as #1, but Rust remuxes contiguous 60s clips via bundled `ffmpeg` into a single fragmented MP4/MSE stream (or `libmpv`). | Frame-exact virtual single stream; works without Windows HEVC extension; enables lossless export later. | Bundles 50–80 MB media binaries; extra process/remux complexity for v1 viewing. |
 | **3. 100% Pure Rust (`Bevy` + `egui` + Rust FFmpeg/GStreamer)** | Native `wgpu` 3D engine + `egui` UI + custom Rust dual-HEVC decoder into GPU textures. | Single-language Rust; native game-engine performance. | High engineering cost for custom dual-stream HEVC + audio sync, seeking, and polished resizable desktop UI. |
 
@@ -95,7 +95,7 @@ Verified directly against `D:\DCIM`:
   - `SettingsStore`: Persists user layout mode, split ratio, PiP preference, car model, lighting override, and last SD folder path as JSON in app config dir.
 - **Container 2 — WebView2 Frontend (React + TypeScript + Three.js):**
   - `DualPlayerEngine`: Manages double-buffered `<video>` slots (Active + Preload) for Front and Rear streams, exposing a single continuous trip clock (`0 .. tripDurationSec`), seek, play/pause, playback speed (`0.5x–8x`), and F/R swap.
-  - `OvercookedScene` (Three.js WebGL2): Instanced stylized OSM city meshes, speed-colored route ribbon, physics-driven Overcooked car, dynamic Day/Golden/Night lighting + headlights, tilt-shift post-process, 3D event/stage pins, street signposts, and camera controller.
+  - `DioramaScene` (Three.js WebGL2): Instanced stylized OSM city meshes, speed-colored route ribbon, physics-driven Diorama car, dynamic Day/Golden/Night lighting + headlights, tilt-shift post-process, 3D event/stage pins, street signposts, and camera controller.
   - `AppShell`: Footage-First default layout with draggable split divider, Cinema + Mini-Map mode, Map-First Hub, collapsible Trips drawer, Configure popover, and unified multi-clip scrubber.
 
 ### Data & Playback Flow
@@ -108,7 +108,7 @@ flowchart LR
 
     IDX -->|"Tauri IPC: Trips, Telemetry, Pins"| SHELL["WebView2 AppShell\n(Footage-First / Cinema / Map-First)"]
     HTTP -->|"HTTP 206 HEVC Stream"| PLAYER["DualPlayerEngine\n(Double-Buffered Front + Rear)"]
-    CACHE -->|"Simplified 3D GeoJSON"| SCENE["Three.js OvercookedScene\n(Diorama + Car Physics + Pins)"]
+    CACHE -->|"Simplified 3D GeoJSON"| SCENE["Three.js DioramaScene\n(Diorama + Car Physics + Pins)"]
 
     PLAYER <-->|"Master Trip Clock (60fps sync)"| SCENE
     SHELL <-->|"Scrub / Pin Click / Layout Config"| PLAYER
@@ -133,22 +133,22 @@ flowchart LR
 - **Rear camera sync & high-speed degradation (`4x`/`8x`):** Combined Front (~19.6 Mbps) + Rear (~8.4 Mbps) dual HEVC decode stays synced up to `2x` (Rear slaves to Front, soft-correcting drift `> 0.15s`). At `4x` and `8x` playback speeds, automatically pause Rear PiP (showing a subtle "Rear paused at 4x+" badge) and mute audio so hardware MediaFoundation decoding and SD card read throughput stay dedicated to smooth Front footage without dropping frames. When Rear PiP is set to `Off`, pause and detach the rear `<video>` entirely.
 - **Playback speed:** Support `0.5x, 1x, 2x, 4x, 8x`.
 
-### 6.3 Overcooked 3D Real-World Diorama (Three.js)
+### 6.3 3D Diorama Real-World Diorama (Three.js)
 - **Coordinate projection:** Local tangent-plane meters centered on the active trip's bounding box (or full SD card centroid in World Overview) to avoid WebGL float32 jitter.
-- **Corridor-Streamed OSM Geometry → Stylized Overcooked World:**
+- **Corridor-Streamed OSM Geometry → Stylized Diorama World:**
   - Stream small **750 m × 750 m grid cells** on demand ONLY for the active camera/car corridor (current cell + 1-cell ring ahead along the trip route), cached permanently on disk. This avoids Overpass timeouts/rate limits in dense urban areas like Jakarta and keeps WebGL2 memory bounded.
-  - Render buildings using **`InstancedMesh` / merged buffer geometry** grouped by 6 warm Overcooked palettes (terracotta, butter, coral, mint, cream, coastal blue) with extruded walls + stylized pitched/stepped roofs and dark-warm night emissive windows.
+  - Render buildings using **`InstancedMesh` / merged buffer geometry** grouped by 6 warm Diorama palettes (terracotta, butter, coral, mint, cream, coastal blue) with extruded walls + stylized pitched/stepped roofs and dark-warm night emissive windows.
   - Render stylized low-poly puffy trees scattered inside OSM parks and beside sidewalks (deterministic PRNG seeded by cell coordinates so worlds stay consistent).
   - Render real OSM road network as rounded cream-bordered charcoal ribbons; overlay the driven GPS spline as a **speed-colored ribbon**: `0–15 km/h` slow traffic (`#f59e0b` amber), `15–45 km/h` steady city cruise (`#10b981` emerald), `45+ km/h` fast/highway (`#ef4444` coral-red).
   - Render intersection street names from OSM `highway.name` as clean wooden signpost sprites (culled by distance so labels never overlap).
 - **Tilt-shift & lighting:**
   - Lightweight custom shader pass (vertical-band soft blur near top & bottom of viewport, toggleable in Configure ⚙ for low-end GPUs) + directional shadow map + warm hemisphere fill.
   - **Auto Time-of-Day:** Derived from active clip local hour (06:00–16:30 Day, 16:30–18:45 Golden Hour, 18:45–06:00 Night with glowing windows, streetlamps, and volumetric headlight cones).
-- **Overcooked Car & Physics:**
-  - Procedural low-poly 3D mesh (no external `.glb` download needed) with 3 selectable bodies (Red Overcooked Van, Teal SUV, Yellow Hatch), spinning wheels, roof rack, headlights, brake lights.
+- **Diorama Car & Physics:**
+  - Procedural low-poly 3D mesh (no external `.glb` download needed) with 3 selectable bodies (Red Diorama Van, Teal SUV, Yellow Hatch), spinning wheels, roof rack, headlights, brake lights.
   - Driven at 60fps from interpolated GPS + normalized `$GSENSOR`: forward deceleration pitches nose down + lights brake LEDs; heading rate + speed rolls chassis into turns; normalized `$GSENSOR` spikes bounce suspension + pop a brief cartoon `!` sprite; moving acceleration emits rising cartoon exhaust puff particles.
 - **World Overview "Stage Map" (Lightweight Regional LOD):**
-  - Pressing *World Overview* (or switching to Map-First zoomed out) pulls the camera out to frame all detected trips on a **lightweight stylized regional board** (all 10 trips' glowing speed-colored GPS ribbons, clickable numbered Overcooked Stage Flags `Trip 1`..`Trip 10`, coarse ground/water/arterial roads—no full 3D building extrusion across the entire city). Clicking any stage flag swoops the camera down into that trip and activates full 3D corridor streaming around the car.
+  - Pressing *World Overview* (or switching to Map-First zoomed out) pulls the camera out to frame all detected trips on a **lightweight stylized regional board** (all 10 trips' glowing speed-colored GPS ribbons, clickable numbered Diorama Stage Flags `Trip 1`..`Trip 10`, coarse ground/water/arterial roads—no full 3D building extrusion across the entire city). Clicking any stage flag swoops the camera down into that trip and activates full 3D corridor streaming around the car.
 - **Event Pins (`201photo`):**
   - Bouncing 3D flags along the road at each deduplicated `201photo` timestamp. Hovering displays a floating Polaroid-style preview loaded directly from `201photo/front/*.jpg` (with quick Front/Rear photo flip if a matching `U_*.jpg` exists); clicking seeks video & car directly to that moment.
 

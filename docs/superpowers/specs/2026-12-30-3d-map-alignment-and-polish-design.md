@@ -5,7 +5,7 @@
 
 ## Root Causes Fixed
 
-1. **Rigid global route ribbon shift:** `OvercookedViewport.tsx` previously shifted `activeRibbonGroup.position.x/z` by the car's instantaneous `snapOffset`, dragging the entire route sideways off other roads. Removed; the route ribbon stays anchored to true projected GPS coordinates while only the car snaps smoothly.
+1. **Rigid global route ribbon shift:** `DioramaViewport.tsx` previously shifted `activeRibbonGroup.position.x/z` by the car's instantaneous `snapOffset`, dragging the entire route sideways off other roads. Removed; the route ribbon stays anchored to true projected GPS coordinates while only the car snaps smoothly.
 2. **Opposite-carriageway snapping on divided motorways:** `roadSnap.ts` used `Math.abs(fwd · dir)` for all road classes, allowing jumps onto oncoming carriageways on divided highways (e.g., Tol Jagorawi). For `motorway` and `motorway_link`, require `signedDot >= MIN_HEADING_COS` (same travel direction).
 3. **Flat `Y = 0` car vs. elevated bridges/overpasses:** `osmDioramaBuilder.ts` elevates bridges/positive layers via `computeRoadElevationY`. The snapped road now returns smoothed `y` elevation so the car and camera target ride on top of elevated decks instead of clipping under them.
 4. **Centerline vs. Indonesia LHT lane offset:** Wide two-way roads (`widthM >= 7.5`, non-motorway) now apply a left-hand lateral offset (`min(2.2, widthM * 0.22)`) so the car rides in the left lane instead of the divider/centerline. One-way motorway carriageways stay centered.

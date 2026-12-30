@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TripDetail } from "../types/ipc";
 import { sampleCarTelemetry } from "./carPhysics";
-import { createOvercookedCar } from "./overcookedCar";
+import { createDioramaCar } from "./dioramaCar";
 
 function makeTripDetail(overrides: Partial<TripDetail> = {}): TripDetail {
   return {
@@ -74,8 +74,8 @@ describe("carPhysics", () => {
     expect(Math.hypot(lost.x, lost.z)).toBeGreaterThan(5);
   });
 
-  it("test_overcooked_car_uses_diorama_scale_and_contact_shadow", () => {
-    const car = createOvercookedCar("van");
+  it("test_diorama_car_uses_diorama_scale_and_contact_shadow", () => {
+    const car = createDioramaCar("van");
     car.update(
       {
         x: 10,
@@ -102,7 +102,7 @@ describe("carPhysics", () => {
   });
 
   it("tracks elevated Y, activates brake glow, and turns on headlights in daytime tunnels", () => {
-    const car = createOvercookedCar("van");
+    const car = createDioramaCar("van");
     car.update(
       {
         x: 4,
