@@ -281,6 +281,9 @@ fn parse_overpass_response(cell_x: i32, cell_y: i32, resp: OverpassResponse) -> 
                 name: el.tags.get("name").cloned(),
                 class: class.clone(),
                 width_m,
+                layer: 0,
+                is_bridge: false,
+                is_tunnel: false,
             });
         } else if el.tags.contains_key("waterway")
             || el.tags.get("natural").map(String::as_str) == Some("water")

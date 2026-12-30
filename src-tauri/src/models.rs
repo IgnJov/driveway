@@ -115,6 +115,12 @@ pub struct OsmRoad {
     pub name: Option<String>,
     pub class: String,
     pub width_m: f32,
+    #[serde(default)]
+    pub layer: i8,
+    #[serde(default)]
+    pub is_bridge: bool,
+    #[serde(default)]
+    pub is_tunnel: bool,
 }
 
 fn default_map_quality() -> String {
@@ -181,5 +187,14 @@ mod tests {
         let s: AppSettings = serde_json::from_str(legacy).expect("deserialize legacy AppSettings");
         assert_eq!(s.map_quality, "full");
         assert_eq!(s.stream_quality, "1080p");
+    }
+
+    #[test]
+    fn test_osm_road_deserializes_legacy_json_without_layer_fields() {
+        let legacy = r#"{"points":[[-6.29,106.79],[-6.29,106.78]],"name":"Tol JORR","class":"motorway","widthM":12.0}"#;
+        let road: OsmRoad = serde_json::from_str(legacy).expect("deserialize legacy OsmRoad");
+        assert_eq!(road.layer, 0);
+        assert!(!road.is_bridge);
+        assert!(!road.is_tunnel);
     }
 }

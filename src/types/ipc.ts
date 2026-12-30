@@ -91,6 +91,9 @@ export interface OsmRoad {
   name: string | null;
   class: string;
   widthM: number;
+  layer?: number;
+  isBridge?: boolean;
+  isTunnel?: boolean;
 }
 
 export interface AppSettings {
