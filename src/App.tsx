@@ -405,6 +405,13 @@ export default function App() {
     [updateSettings],
   );
 
+  const handleLightingMoodChange = useCallback(
+    (lightingMood: AppSettings['lightingMood']) => {
+      updateSettings({ lightingMood });
+    },
+    [updateSettings],
+  );
+
   const handleToggleOverview = useCallback(() => {
     const current = normalizeCameraMode(settingsRef.current.cameraMode);
     if (current === 'overview') {
@@ -619,6 +626,7 @@ export default function App() {
               void selectTrip(id);
             }}
             onCameraModeChange={handleSetCameraMode}
+            onLightingMoodChange={handleLightingMoodChange}
           />
         </div>
 

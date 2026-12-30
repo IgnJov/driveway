@@ -16,7 +16,11 @@ import {
   updateLightingMood,
   type LightingMood,
 } from "./lightingAndTiltShift";
-import { buildCellGroup, disposeObject3D } from "./osmDioramaBuilder";
+import {
+  buildCellGroup,
+  createMeadowGroundTexture,
+  disposeObject3D,
+} from "./osmDioramaBuilder";
 import { createOvercookedCar, type CarStyle } from "./overcookedCar";
 import {
   buildActiveRouteRibbon,
@@ -37,7 +41,60 @@ export interface OvercookedViewportProps {
   onSeek: (tSec: number) => void;
   onSelectTrip: (tripId: string) => void;
   onCameraModeChange?: (mode: "isometric" | "arcade" | "overview") => void;
+  onLightingMoodChange?: (mood: AppSettings["lightingMood"]) => void;
 }
+
+/**
+ * Returns the first valid GPS sample for a trip (falling back to summary.overviewPath[0])
+ * so OSM corridor streaming starts immediately even when t=0 is parked with GPS lost.
+ */
+export function getInitialStreamAnchor(
+  detail: TripDetail | null,
+): { lat: number; lon: number } | null {
+  if (!detail) return null;
+  for (const s of detail.gpsSamples) {
+    if (s.valid && !(s.lat === 0 && s.lon === 0)) {
+      return { lat: s.lat, lon: s.lon };
+    }
+  }
+  const firstOverview = detail.summary.overviewPath?.[0];
+  if (firstOverview && firstOverview.length >= 2) {
+    const [lat, lon] = firstOverview;
+    if (Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0)) {
+      return { lat, lon };
+    }
+  }
+  return null;
+}
+
+/**
+ * Snaps the ground plane anchor to a fixed grid step around the car so
+ * textured terrain stays centered beneath the vehicle on long drives.
+ */
+export function snapGroundAnchor(
+  x: number,
+  z: number,
+  gridStep = 80,
+): { x: number; z: number } {
+  const step = gridStep > 0 ? gridStep : 80;
+  return {
+    x: Math.round(x / step) * step || 0,
+    z: Math.round(z / step) * step || 0,
+  };
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+const LIGHTING_ORDER: Array<{ id: AppSettings["lightingMood"]; label: string }> = [
+  { id: "auto", label: "Auto" },
+  { id: "day", label: "Day" },
+  { id: "sunset", label: "Golden" },
+  { id: "night", label: "Night" },
+];
 
 interface HoveredPinState {
   pin: EventPin;
@@ -73,12 +130,15 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
   onSeek,
   onSelectTrip,
   onCameraModeChange,
+  onLightingMoodChange,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [offlineMode, setOfflineMode] = useState(false);
   const [gpsLost, setGpsLost] = useState(false);
+  const [inflightCount, setInflightCount] = useState(0);
   const [hoveredPin, setHoveredPin] = useState<HoveredPinState | null>(null);
   const [showRearPolaroid, setShowRearPolaroid] = useState(false);
+  const triggerCorridorStreamRef = useRef<((lat: number, lon: number) => void) | null>(null);
 
   // Keep latest props in refs so the rAF loop stays allocation-light without re-mounting WebGL
   const propsRef = useRef({
@@ -169,9 +229,12 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     const postRig = createPostProcessRig(renderer, scene, camera);
     postRig.resize(width, height);
 
-    // Soft miniature tabletop ground plane
+    // Car-anchored textured miniature tabletop ground plane
+    const meadowTex = createMeadowGroundTexture(initialMood);
+    meadowTex.repeat.set(30, 30);
     const groundMat = new THREE.MeshStandardMaterial({
-      color: MOOD_PALETTES[initialMood].groundColor,
+      color: 0xffffff,
+      map: meadowTex,
       roughness: 0.95,
       metalness: 0.0,
     });
@@ -348,6 +411,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         const key = cellKeyString(cellX, cellY);
         if (world.loadedCells.has(key) || world.inflightCells.has(key)) continue;
         world.inflightCells.add(key);
+        setInflightCount(world.inflightCells.size);
 
         const activeTripId = world.activeTripId;
         propsRef.current
@@ -356,6 +420,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             if (disposed || !worldRef.current) return;
             const w = worldRef.current;
             w.inflightCells.delete(key);
+            setInflightCount(w.inflightCells.size);
             if (w.activeTripId !== activeTripId || !w.projector) return;
 
             w.loadedCells.set(key, { data, mood: w.currentMood });
@@ -370,6 +435,9 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
               w.currentMood,
             );
             cellGroup.userData.cellKey = key;
+            cellGroup.userData.popStartSec = -1;
+            cellGroup.userData.popDone = false;
+            cellGroup.scale.y = 0.01;
             w.cellsGroup.add(cellGroup);
 
             if (data.roads.length > 0) {
@@ -382,11 +450,15 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
             }
           })
           .catch(() => {
-            worldRef.current?.inflightCells.delete(key);
+            if (worldRef.current) {
+              worldRef.current.inflightCells.delete(key);
+              setInflightCount(worldRef.current.inflightCells.size);
+            }
             setOfflineMode(true);
           });
       }
     };
+    triggerCorridorStreamRef.current = triggerCorridorStream;
 
     const desiredTarget = new THREE.Vector3();
     const desiredCam = new THREE.Vector3();
@@ -415,9 +487,12 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
       if (mood !== world.currentMood) {
         world.currentMood = mood;
         updateLightingMood(world.lightingRig, world.scene, mood);
-        (world.groundMesh.material as THREE.MeshStandardMaterial).color.setHex(
-          MOOD_PALETTES[mood].groundColor,
-        );
+        const nextMeadow = createMeadowGroundTexture(mood);
+        nextMeadow.repeat.set(30, 30);
+        const gMat = world.groundMesh.material as THREE.MeshStandardMaterial;
+        gMat.map = nextMeadow;
+        gMat.color.setHex(0xffffff);
+        gMat.needsUpdate = true;
       }
 
       // Sync car style
@@ -441,6 +516,30 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
         const pose = sampleCarTelemetry(detail, tSec, cfg.bumpThresholdG, world.projector);
         setGpsLost((prev) => (prev === !pose.hasGps ? prev : !pose.hasGps));
         world.car.update(pose, mood, dtSec, elapsedSec);
+
+        // Keep textured ground plane anchored under the car on long drives
+        const snappedGround = snapGroundAnchor(pose.x, pose.z);
+        world.groundMesh.position.set(snappedGround.x, -0.05, snappedGround.z);
+
+        // Update active route ribbon progress (dim upcoming vs brighten driven)
+        world.activeRibbonGroup?.userData.updateProgress?.(tSec);
+
+        // Animate newly added OSM cells with bouncy easeOutBack pop-in
+        for (const cellGroup of world.cellsGroup.children) {
+          if (cellGroup.userData.popDone) continue;
+          let startSec = cellGroup.userData.popStartSec as number | undefined;
+          if (startSec === undefined || startSec < 0) {
+            startSec = elapsedSec;
+            cellGroup.userData.popStartSec = startSec;
+          }
+          const t = Math.min(1, Math.max(0, (elapsedSec - startSec) / 0.45));
+          if (t >= 1) {
+            cellGroup.scale.y = 1;
+            cellGroup.userData.popDone = true;
+          } else {
+            cellGroup.scale.y = Math.max(0.01, easeOutBack(t));
+          }
+        }
 
         // Keep shadow frustum anchored around the car
         world.lightingRig.sun.target.position.set(pose.x, 0, pose.z);
@@ -520,6 +619,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
     return () => {
       disposed = true;
+      triggerCorridorStreamRef.current = null;
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDown);
@@ -563,6 +663,7 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     world.signpostsGroup.clear();
     world.loadedCells.clear();
     world.inflightCells.clear();
+    setInflightCount(0);
     world.signpostNames.clear();
     setOfflineMode(false);
     setHoveredPin(null);
@@ -597,6 +698,13 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
 
     // Smooth camera swoop when switching trips
     orbitRef.current.swoopProgress = 0;
+
+    // Immediately stream initial 3×3 OSM corridor around first valid GPS coordinate
+    // even if t=0 is parked with GPS Signal Lost
+    const anchor = getInitialStreamAnchor(tripDetail);
+    if (anchor) {
+      triggerCorridorStreamRef.current?.(anchor.lat, anchor.lon);
+    }
   }, [tripDetail]);
 
   // Rebuild World Overview regional board when trips list or active trip changes
@@ -624,13 +732,36 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
     [hoveredPin, mediaBaseUrl, mediaToken],
   );
   const activePolaroidUrl = showRearPolaroid && polaroidRearUrl ? polaroidRearUrl : polaroidFrontUrl;
+  const activeLightingIdx = Math.max(
+    0,
+    LIGHTING_ORDER.findIndex((item) => item.id === settings.lightingMood),
+  );
+  const activeLightingLabel = LIGHTING_ORDER[activeLightingIdx]?.label ?? "Auto";
+
+  const handleResetView = () => {
+    orbitRef.current.yawOffset = 0;
+    orbitRef.current.pitchOffset = 0;
+    orbitRef.current.zoomScale = 1;
+    orbitRef.current.swoopProgress = 0;
+  };
+
+  const handleCycleLighting = () => {
+    const next = LIGHTING_ORDER[(activeLightingIdx + 1) % LIGHTING_ORDER.length];
+    onLightingMoodChange?.(next.id);
+  };
 
   return (
-    <div className="relative h-full w-full overflow-hidden select-none bg-[#dff2ec]">
+    <div className="relative h-full w-full overflow-hidden select-none bg-[#1b2645]">
       <div ref={containerRef} className="h-full w-full" />
 
       {/* Subtle status corner badges */}
       <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-col gap-1.5">
+        {inflightCount > 0 && settings.cameraMode !== "overview" && (
+          <div className="flex items-center gap-1.5 rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium tracking-wide text-sky-200 backdrop-blur-sm border border-sky-400/30 shadow">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" />
+            Streaming OSM tiles...
+          </div>
+        )}
         {offlineMode && settings.cameraMode !== "overview" && (
           <div className="rounded-full bg-amber-950/80 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-amber-200 backdrop-blur-sm border border-amber-400/30 shadow">
             Offline Map Mode
@@ -640,6 +771,55 @@ export const OvercookedViewport: React.FC<OvercookedViewportProps> = ({
           <div className="rounded-full bg-rose-950/85 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-rose-200 backdrop-blur-sm border border-rose-400/40 shadow">
             GPS Signal Lost
           </div>
+        )}
+      </div>
+
+      {/* Compact on-map quick HUD (top-right) */}
+      <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+        <div className="flex items-center rounded-full bg-slate-900/80 p-0.5 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg">
+          {(
+            [
+              { id: "isometric", label: "Iso" },
+              { id: "arcade", label: "Arcade" },
+              { id: "overview", label: "Overview" },
+            ] as const
+          ).map((mode) => {
+            const active = settings.cameraMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => onCameraModeChange?.(mode.id)}
+                className={`rounded-full px-2 py-0.5 transition ${
+                  active
+                    ? "bg-amber-400 text-slate-950 shadow-sm"
+                    : "text-slate-200 hover:bg-white/10"
+                }`}
+              >
+                {mode.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleResetView}
+          title="Reset camera angle & zoom"
+          className="rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-slate-200 backdrop-blur-sm border border-white/15 shadow-lg transition hover:bg-slate-800/90"
+        >
+          Reset
+        </button>
+
+        {onLightingMoodChange && (
+          <button
+            type="button"
+            onClick={handleCycleLighting}
+            title="Cycle lighting mood (Auto / Day / Golden / Night)"
+            className="rounded-full bg-slate-900/80 px-2.5 py-1 text-[11px] font-semibold text-amber-200 backdrop-blur-sm border border-amber-300/30 shadow-lg transition hover:bg-slate-800/90"
+          >
+            {activeLightingLabel}
+          </button>
         )}
       </div>
 
